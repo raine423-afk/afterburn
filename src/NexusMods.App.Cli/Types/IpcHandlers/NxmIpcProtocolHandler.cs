@@ -66,7 +66,7 @@ public class NxmIpcProtocolHandler : IIpcProtocolHandler
 
         // NOTE(erri120): don't log OAuth callbacks, they contain sensitive information
         // Afterburn: mod links carry a one-time download key (key=…&expires=…); log the link without its query.
-        if (parsed is not NXMOAuthUrl && parsed is not NXMGogAuthUrl) _logger.LogDebug("Received NXM URL: {Url}", StripQuery(parsed.ToString()));
+        if (parsed is not NXMOAuthUrl && parsed is not NXMGogAuthUrl) _logger.LogDebug("Received NXM URL: {Url}", StripQuery(parsed.ToString() ?? string.Empty));
         else _logger.LogDebug("Received URL of type {Type}", parsed.GetType());
 
         var isUserLogged = await _loginManager.GetIsUserLoggedInAsync(cancel);
