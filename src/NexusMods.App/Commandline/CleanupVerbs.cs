@@ -168,10 +168,12 @@ internal static class CleanupVerbs
     
     private static async Task DeleteRemainingFilesWindows(AbsolutePath[] appFiles, IEnumerable<AbsolutePath> appDirectories)
     {
-        var filesToDeletePath = Path.Combine(Path.GetTempPath(), "files_to_delete.txt");
+        // Afterburn: unpredictable names, so nothing else can prepare or swap these lists.
+        var listId = Guid.NewGuid().ToString("N");
+        var filesToDeletePath = Path.Combine(Path.GetTempPath(), $"afterburn-files-to-delete-{listId}.txt");
         await File.WriteAllLinesAsync(filesToDeletePath, appFiles.Select(f => f.ToString()));
 
-        var directoriesToDeletePath = Path.Combine(Path.GetTempPath(), "directories_to_delete.txt");
+        var directoriesToDeletePath = Path.Combine(Path.GetTempPath(), $"afterburn-folders-to-delete-{listId}.txt");
         await File.WriteAllLinesAsync(directoriesToDeletePath, appDirectories.Select(d => d.ToString()));
 
         // uninstall-helper.ps1 is beside our current EXE.

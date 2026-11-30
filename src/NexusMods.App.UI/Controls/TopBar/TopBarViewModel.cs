@@ -281,7 +281,9 @@ public class TopBarViewModel : AViewModel<ITopBarViewModel>, ITopBarViewModel
             var restart = new DialogButtonDefinition("Restart now", ButtonDefinitionId.Accept, ButtonAction.Accept, ButtonStyling.Primary);
             var done = await _windowManager.ShowDialog(DialogFactory.CreateStandardDialog(
                 "Key saved",
-                new StandardDialogParameters { Text = "Your key works and has been saved. Afterburn needs to restart to finish logging in." },
+                new StandardDialogParameters { Text = resultMessage.StartsWith("API key saved", StringComparison.Ordinal)
+                    ? "Your key works and has been saved. Afterburn needs to restart to finish logging in."
+                    : resultMessage }, // saved but not checked yet (Nexus busy): say so instead of "your key works"
                 [ new DialogButtonDefinition("Later", ButtonDefinitionId.Cancel, ButtonAction.Reject), restart ],
                 DialogWindowSize.Small
             ), DialogWindowType.Modal);

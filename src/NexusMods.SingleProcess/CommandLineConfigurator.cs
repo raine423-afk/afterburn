@@ -134,6 +134,18 @@ public class CommandLineConfigurator
         return option;
     }
 
+    private static bool LooksLikeLink(string arg)
+    {
+        var colon = arg.IndexOf(':');
+        if (colon < 2) return false; // not a scheme (and not a drive letter like C:)
+        for (var i = 0; i < colon; i++)
+        {
+            var c = arg[i];
+            if (!(char.IsAsciiLetterOrDigit(c) || c is '+' or '-' or '.')) return false;
+        }
+        return char.IsAsciiLetter(arg[0]);
+    }
+
     private async Task<bool> RunLink(string[] args, CancellationToken cancellationToken)
     {
         // NOTE(erri120): The CLI framework we're using was designed for verbs and options only.
@@ -157,7 +169,8 @@ public class CommandLineConfigurator
         }
         catch (Exception e)
         {
-            _logger.LogError(e, "Exception while running handler {Handler} for `{Uri}`", handler.GetType(), uri);
+            // Afterburn: links carry one-time download keys and sign-in codes in the query, so never log it.
+            _logger.LogError(e, "Exception while running handler {Handler} for `{Scheme}://{Host}{Path}`", handler.GetType(), uri.Scheme, uri.Host, uri.AbsolutePath);
         }
 
         return true;
@@ -173,6 +186,17 @@ public class CommandLineConfigurator
     public async Task<int> RunAsync(string[] args, IRenderer renderer, CancellationToken token)
     {
         if (await RunLink(args, token)) return 0;
+
+        // Afterburn security: links (nxm://…) are registered as `Afterburn.exe "%1"`, so a link always arrives as one
+        // argument. A link that smuggles in a quote would be split into a link plus extra arguments that the verb
+        // parser would run (for example `uninstall-app`). Anything that starts like a link but has more arguments
+        // is refused.
+        if (args.Length > 1 && LooksLikeLink(args[0]))
+        {
+            _logger.LogWarning("Refusing a link that came with {Count} extra arguments", args.Length - 1);
+            return 1;
+        }
+
         if (_logger.IsEnabled(LogLevel.Debug)) _logger.LogDebug("Received command `{Command}`", string.Join(" ", args));
 
         var parser = new CommandLineBuilder(_rootCommand)

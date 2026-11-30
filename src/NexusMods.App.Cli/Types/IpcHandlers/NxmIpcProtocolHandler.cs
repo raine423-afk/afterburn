@@ -65,7 +65,8 @@ public class NxmIpcProtocolHandler : IIpcProtocolHandler
         var parsed = NXMUrl.Parse(url);
 
         // NOTE(erri120): don't log OAuth callbacks, they contain sensitive information
-        if (parsed is not NXMOAuthUrl && parsed is not NXMGogAuthUrl) _logger.LogDebug("Received NXM URL: {Url}", parsed.ToString());
+        // Afterburn: mod links carry a one-time download key (key=…&expires=…); log the link without its query.
+        if (parsed is not NXMOAuthUrl && parsed is not NXMGogAuthUrl) _logger.LogDebug("Received NXM URL: {Url}", StripQuery(parsed.ToString() ?? string.Empty));
         else _logger.LogDebug("Received URL of type {Type}", parsed.GetType());
 
         var isUserLogged = await _loginManager.GetIsUserLoggedInAsync(cancel);
@@ -211,6 +212,12 @@ public class NxmIpcProtocolHandler : IIpcProtocolHandler
     }
     
     
+    private static string StripQuery(string url)
+    {
+        var q = url.IndexOf('?');
+        return q < 0 ? url : url[..q] + "?…";
+    }
+
     private GameInstallation? GetManagedGameFor(GameDomain domain)
     {
         var gameRegistry = _serviceProvider.GetRequiredService<IGameRegistry>();

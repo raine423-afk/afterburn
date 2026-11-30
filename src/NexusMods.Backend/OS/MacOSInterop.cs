@@ -32,7 +32,9 @@ internal class MacOSInterop : IOSInterop
     {
         // `open` on macOS behaves very similar to `cmd.exe start` on Windows.
         // https://ss64.com/mac/open.html
-        return Cli.Wrap("cmd.exe").WithArguments($@"""{target}""");
+        // Afterburn: the real `open` with the target as one argument (the original called cmd.exe, which doesn't
+        // exist on macOS, and built the command from a quoted string).
+        return Cli.Wrap("/usr/bin/open").WithArguments([target]);
     }
 
     public void OpenUri(Uri uri)
@@ -71,7 +73,7 @@ internal class MacOSInterop : IOSInterop
         // NOTE(erri120): Using -R to reveal the file in the Finder instead of opening them
         // https://ss64.com/mac/open.html
         var nativePath = filePath.ToNativeSeparators(_fileSystem.OS);
-        var command = Cli.Wrap("open").WithArguments($@"-R ""{nativePath}""");
+        var command = Cli.Wrap("/usr/bin/open").WithArguments(["-R", nativePath]);
         _processRunner.Run(command, logOutput: false);
     }
 

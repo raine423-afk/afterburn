@@ -171,9 +171,18 @@ public class RunGameTool<T> : IRunGameTool
             if (!cancellationToken.IsCancellationRequested)
                 _logger.LogError(e, "While Running {Filename}", program);
         }
-        
-        if (process.ExitCode != 0)
-            _logger.LogWarning("Application closed with a non-zero exit code ({ExitCode}): {Application}", process.ExitCode, program);
+
+        // Afterburn: if the program never started (or is still running after a cancel), there is no exit code and
+        // reading it throws; don't turn a failed launch into a second, confusing error.
+        try
+        {
+            if (process.HasExited && process.ExitCode != 0)
+                _logger.LogWarning("Application closed with a non-zero exit code ({ExitCode}): {Application}", process.ExitCode, program);
+        }
+        catch (InvalidOperationException)
+        {
+            _logger.LogWarning("{Application} didn't start", program);
+        }
         return process;
     }
 
