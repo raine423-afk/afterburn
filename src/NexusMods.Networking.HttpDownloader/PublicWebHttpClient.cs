@@ -154,9 +154,17 @@ internal sealed class PublicRedirectHandler : DelegatingHandler
 {
     private const int MaxRedirects = 10;
 
+    // Afterburn: false for the app's shared client, which also talks to Nexus Mods and the stores. It still gets safe
+    // redirects (credentials never passed to another site, no https→http), just without the public-address check.
+    private readonly bool _publicOnly;
+
+    public PublicRedirectHandler() : this(publicOnly: true) { }
+
+    public PublicRedirectHandler(bool publicOnly) => _publicOnly = publicOnly;
+
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        if (!PublicWebAddress.IsPublicUri(request.RequestUri))
+        if (_publicOnly && !PublicWebAddress.IsPublicUri(request.RequestUri))
             throw new HttpRequestException($"Blocked a request to `{request.RequestUri}`: it isn't a public internet address.");
 
         var response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
@@ -174,7 +182,7 @@ internal sealed class PublicRedirectHandler : DelegatingHandler
             }
 
             var next = location.IsAbsoluteUri ? location : new Uri(current.RequestUri!, location);
-            if (!PublicWebAddress.IsPublicUri(next))
+            if (_publicOnly && !PublicWebAddress.IsPublicUri(next))
             {
                 response.Dispose();
                 throw new HttpRequestException($"Blocked a redirect to `{next}`: it isn't a public internet address.");
@@ -190,6 +198,11 @@ internal sealed class PublicRedirectHandler : DelegatingHandler
                          || (response.StatusCode is HttpStatusCode.Moved or HttpStatusCode.Found && current.Method == HttpMethod.Post)
                 ? HttpMethod.Get
                 : current.Method;
+
+            // A 307/308 must resend the request body, which can't be replayed here. Hand the redirect back to the
+            // caller instead of sending the request again without its body.
+            if (method == current.Method && current.Content is not null && method != HttpMethod.Get && method != HttpMethod.Head)
+                return response;
 
             var nextRequest = new HttpRequestMessage(method, next)
             {
@@ -221,7 +234,9 @@ internal sealed class PublicRedirectHandler : DelegatingHandler
             if (name.Equals("Host", StringComparison.OrdinalIgnoreCase)) continue;
             // Never pass credentials on to a different site.
             if (!sameHost && (name.Equals("Authorization", StringComparison.OrdinalIgnoreCase)
-                              || name.Equals("Cookie", StringComparison.OrdinalIgnoreCase)))
+                              || name.Equals("Proxy-Authorization", StringComparison.OrdinalIgnoreCase)
+                              || name.Equals("Cookie", StringComparison.OrdinalIgnoreCase)
+                              || name.Equals("apikey", StringComparison.OrdinalIgnoreCase)))
                 continue;
             to.TryAddWithoutValidation(name, values);
         }

@@ -37,7 +37,9 @@ public static class Services
 
         HttpMessageHandler innerHandler = publicWebOnly
             ? new PublicRedirectHandler { InnerHandler = PublicWebHttpClient.CreateSocketsHandler() }
-            : new SocketsHttpHandler();
+            // Afterburn security: redirects are followed by PublicRedirectHandler, not by .NET. .NET keeps custom headers
+            // such as Nexus Mods' `apikey` when a redirect goes to another site; this handler drops them.
+            : new PublicRedirectHandler(publicOnly: false) { InnerHandler = new SocketsHttpHandler { AllowAutoRedirect = false } };
 
         HttpMessageHandler handler = new ResilienceHandler(pipeline)
         {

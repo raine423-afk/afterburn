@@ -349,7 +349,14 @@ public class StoragePageViewModel : APageViewModel<IStoragePageViewModel>, IStor
                     try
                     {
                         if (!Directory.Exists(folder)) return;
-                        var enumeration = new EnumerationOptions { IgnoreInaccessible = true, RecurseSubdirectories = option == SearchOption.AllDirectories };
+                        // Afterburn: skip folder links (junctions, symlinks) so the bundle never wanders outside the game's own
+                        // log folders, and skip linked files.
+                        var enumeration = new EnumerationOptions
+                        {
+                            IgnoreInaccessible = true,
+                            RecurseSubdirectories = option == SearchOption.AllDirectories,
+                            AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Device,
+                        };
                         foreach (var file in Directory.EnumerateFiles(folder, pattern, enumeration))
                         {
                             try
@@ -382,7 +389,7 @@ public class StoragePageViewModel : APageViewModel<IStoragePageViewModel>, IStor
                 {
                     if (Directory.Exists(reportQueue))
                     {
-                        foreach (var dir in new DirectoryInfo(reportQueue).EnumerateDirectories().OrderByDescending(d => d.LastWriteTimeUtc).Take(3))
+                        foreach (var dir in new DirectoryInfo(reportQueue).EnumerateDirectories().Where(d => (d.Attributes & FileAttributes.ReparsePoint) == 0).OrderByDescending(d => d.LastWriteTimeUtc).Take(3))
                         {
                             AddFolder(dir.FullName, Path.Combine("crash-reports", dir.Name), "*.txt", SearchOption.TopDirectoryOnly);
                             AddFolder(dir.FullName, Path.Combine("crash-reports", dir.Name), "*.log", SearchOption.TopDirectoryOnly);

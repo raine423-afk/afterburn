@@ -54,10 +54,17 @@ internal class ManagedZipExtractor : IExtractor
             if (!parent.DirectoryExists()) parent.CreateDirectory();
 
             await using var outputStream = absolutePath.Open(mode: FileMode.Create, access: FileAccess.ReadWrite, share: FileShare.Read);
-            outputStream.SetLength(zipEntry.Size);
 
-            await using var inputStream = zipFile.GetInputStream(zipEntry);
-            await inputStream.CopyToAsync(outputStream, cancellationToken: cancellationToken).ConfigureAwait(false);
+            // Afterburn: don't size the file from the size the archive claims (a broken or hostile archive could
+            // claim terabytes, or a short entry would be silently padded with zeros). Write the real data, then make
+            // sure it matches the claimed size.
+            await using (var inputStream = zipFile.GetInputStream(zipEntry))
+            {
+                await inputStream.CopyToAsync(outputStream, cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+
+            if (zipEntry.Size >= 0 && outputStream.Length != zipEntry.Size)
+                throw new InvalidDataException($"Archive entry `{originalName}` is damaged: expected {zipEntry.Size:N0} bytes, got {outputStream.Length:N0}");
         }
     }
 
