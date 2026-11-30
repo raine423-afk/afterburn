@@ -19,6 +19,9 @@ public interface IConflictsPageViewModel : IPageViewModelInterface
     /// <summary>Only show files where at least one copy from a collection is hidden.</summary>
     bool OnlyHiddenCollectionFiles { get; set; }
 
+    /// <summary>Show high-severity conflicts first instead of sorting by path.</summary>
+    bool SortBySeverity { get; set; }
+
     string FilesHeader { get; }
     string PairsHeader { get; }
     string ModsHeader { get; }
