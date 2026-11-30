@@ -60,7 +60,7 @@ public class ConflictsPageViewModel : APageViewModel<IConflictsPageViewModel>, I
 
         this.WhenActivated(disposables =>
         {
-            this.WhenAnyValue(vm => vm.SearchText, vm => vm.OnlyHiddenCollectionFiles)
+            this.WhenAnyValue(vm => vm.SearchText, vm => vm.OnlyHiddenCollectionFiles, vm => vm.SortBySeverity)
                 .Skip(1)
                 .Throttle(TimeSpan.FromMilliseconds(250))
                 .ObserveOn(RxApp.MainThreadScheduler)
@@ -77,6 +77,7 @@ public class ConflictsPageViewModel : APageViewModel<IConflictsPageViewModel>, I
     [Reactive] public bool IsBusy { get; private set; }
     [Reactive] public string SearchText { get; set; } = string.Empty;
     [Reactive] public bool OnlyHiddenCollectionFiles { get; set; }
+    [Reactive] public bool SortBySeverity { get; set; } = true;
 
     [Reactive] public string FilesHeader { get; private set; } = "Files";
     [Reactive] public string PairsHeader { get; private set; } = "Mod pairs";
@@ -107,7 +108,10 @@ public class ConflictsPageViewModel : APageViewModel<IConflictsPageViewModel>, I
             var files = _snapshot.Files;
             var hiddenCopies = files.Sum(f => f.Providers.Count - 1);
             var bytesHidden = files.Sum(f => f.Providers.Where(p => !p.IsUsed).Sum(p => (double)(p.Size ?? 0)));
-            Summary = $"{files.Count:N0} conflicting file{(files.Count == 1 ? "" : "s")} · {hiddenCopies:N0} hidden cop{(hiddenCopies == 1 ? "y" : "ies")} ({ConflictsCollector.FormatSize((ulong)bytesHidden)}) · " +
+            var high = files.Count(f => f.Severity == ConflictSeverity.High);
+            var medium = files.Count(f => f.Severity == ConflictSeverity.Medium);
+            var low = files.Count(f => f.Severity == ConflictSeverity.Low);
+            Summary = $"{high:N0} high, {medium:N0} medium and {low:N0} low severity · {files.Count:N0} conflicting file{(files.Count == 1 ? "" : "s")} · {hiddenCopies:N0} hidden cop{(hiddenCopies == 1 ? "y" : "ies")} ({ConflictsCollector.FormatSize((ulong)bytesHidden)}) · " +
                       $"{_snapshot.Mods.Count:N0} mods involved · {_snapshot.Pairs.Count:N0} mod pairs · {_snapshot.PriorityGroups:N0} mods in the conflict order";
             Status = $"Checked {DateTime.Now:t} in {(DateTime.Now - started).TotalSeconds:N1} s.";
             ApplyFilter();
@@ -131,6 +135,7 @@ public class ConflictsPageViewModel : APageViewModel<IConflictsPageViewModel>, I
         IEnumerable<ConflictFile> files = _snapshot.Files;
         if (onlyCollections) files = files.Where(f => f.Providers.Any(p => !p.IsUsed && p.Collection.Length > 0));
         if (search.Length > 0) files = files.Where(f => f.Matches(search));
+        if (SortBySeverity) files = files.OrderByDescending(f => f.Severity); // stable: keeps path order within a severity
         VisibleFiles = files.ToArray();
 
         VisiblePairs = search.Length == 0 ? _snapshot.Pairs : _snapshot.Pairs.Where(p => p.Matches(search)).ToArray();

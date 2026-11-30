@@ -50,18 +50,33 @@ public sealed class ConflictFile
     public required IReadOnlyList<ConflictProvider> Providers { get; init; }
     public required int DistinctContents { get; init; }
 
+    public required ConflictFileKind Kind { get; init; }
+
+    /// <summary>Plain-English description: the problem, what it means in game, why the winner wins, how to fix it.</summary>
+    public string Description { get; internal set; } = string.Empty;
+
+    public ConflictSeverity Severity => Kind.Severity;
+    public string SeverityText => Severity switch
+    {
+        ConflictSeverity.High => "HIGH",
+        ConflictSeverity.Medium => "MEDIUM",
+        _ => "LOW",
+    };
+
     public ConflictProvider Winner => Providers[^1];
     public string FullPath => $"{{{Location}}}/{Path}";
     public string Folder => ConflictsCollector.FolderOf(Path);
     public string Extension => ConflictsCollector.ExtensionOf(Path);
 
     public string Header =>
-        $"{FullPath}    ({Providers.Count} copies, {DistinctContents} different, game uses {Winner.ModName})";
+        $"[{SeverityText}] {Kind.Name}: {FullPath}    ({Providers.Count} copies, {DistinctContents} different, game uses {Winner.ModName})";
 
     public string Details => string.Join("\n", Providers.Select(p => p.Line));
 
     internal bool Matches(string search) =>
         FullPath.Contains(search, StringComparison.OrdinalIgnoreCase)
+        || Kind.Name.Contains(search, StringComparison.OrdinalIgnoreCase)
+        || SeverityText.Equals(search, StringComparison.OrdinalIgnoreCase)
         || Providers.Any(p => p.ModName.Contains(search, StringComparison.OrdinalIgnoreCase)
                               || p.Hash.Contains(search, StringComparison.OrdinalIgnoreCase)
                               || p.Source.Contains(search, StringComparison.OrdinalIgnoreCase)
@@ -71,6 +86,8 @@ public sealed class ConflictFile
 /// <summary>Afterburn: two mods that provide some of the same files.</summary>
 public sealed class ModPairRow
 {
+    public required EntityId GroupA { get; init; }
+    public required EntityId GroupB { get; init; }
     public required string ModA { get; init; }
     public required int RankA { get; init; }
     public required string ModB { get; init; }
@@ -79,6 +96,7 @@ public sealed class ModPairRow
     public required int AWins { get; init; }
     public required int BWins { get; init; }
     public required IReadOnlyList<string> SamplePaths { get; init; }
+    public string Description { get; internal set; } = string.Empty;
 
     public string Header => $"{ModA} (#{RankA})  vs  {ModB} (#{RankB})  —  {Files:N0} shared file{(Files == 1 ? "" : "s")}";
 
@@ -106,6 +124,8 @@ public sealed class ConflictModRow
     public required IReadOnlyList<(string Name, int Files)> Opponents { get; init; }
 
     public string Header => $"#{Rank}  {Name}";
+
+    public string Description => ConflictExplainer.DescribeMod(this);
 
     public string Counts =>
         $"Its copy is used for {Wins:N0} file{(Wins == 1 ? "" : "s")} · hidden for {Losses:N0}" +
@@ -286,6 +306,7 @@ public static class ConflictsCollector
             {
                 Location = location,
                 Path = path,
+                Kind = ConflictExplainer.KindOf(path),
                 Providers = ordered,
                 DistinctContents = ordered.Select(p => p.IsDeletion ? "deleted" : p.Hash).Distinct().Count(),
             });
@@ -293,9 +314,33 @@ public static class ConflictsCollector
 
         files.Sort((a, b) => string.Compare(a.FullPath, b.FullPath, StringComparison.OrdinalIgnoreCase));
 
+        var pairs = BuildPairs(files);
+        var pairByKey = new Dictionary<(EntityId, EntityId), ModPairRow>();
+        foreach (var pair in pairs) pairByKey[(pair.GroupA, pair.GroupB)] = pair;
+        foreach (var file in files)
+        {
+            ModPairRow? mainPair = null;
+            try
+            {
+                // The pair that matters most for this file: the winner and the latest mod whose copy it hides.
+                var winner = file.Winner;
+                var rival = file.Providers.Where(p => p.GroupId != winner.GroupId).MaxBy(p => p.Rank);
+                if (rival is not null)
+                {
+                    pairByKey.TryGetValue((winner.GroupId, rival.GroupId), out mainPair);
+                    if (mainPair is null) pairByKey.TryGetValue((rival.GroupId, winner.GroupId), out mainPair);
+                }
+                file.Description = ConflictExplainer.Describe(file, file.Kind, mainPair);
+            }
+            catch (Exception)
+            {
+                file.Description = $"{file.Providers.Count} mods provide different copies of this file; the game uses {file.Winner.ModName}'s copy.";
+            }
+        }
+
         return new ConflictsSnapshot(
             files,
-            BuildPairs(files),
+            pairs,
             BuildMods(files, ranks),
             BuildGroups(files),
             orderedPriorities.Length);
@@ -303,7 +348,7 @@ public static class ConflictsCollector
 
     private static IReadOnlyList<ModPairRow> BuildPairs(IReadOnlyList<ConflictFile> files)
     {
-        var pairs = new Dictionary<(EntityId, EntityId), (ConflictProvider A, ConflictProvider B, int Files, int AWins, int BWins, List<string> Samples)>();
+        var pairs = new Dictionary<(EntityId, EntityId), (ConflictProvider A, ConflictProvider B, int Files, int AWins, int BWins, List<string> Samples, Dictionary<string, int> Kinds)>();
         foreach (var file in files)
         {
             var winnerGroup = file.Winner.GroupId;
@@ -313,7 +358,8 @@ public static class ConflictsCollector
             {
                 var (a, b) = distinctMods[i].Rank <= distinctMods[j].Rank ? (distinctMods[i], distinctMods[j]) : (distinctMods[j], distinctMods[i]);
                 var key = (a.GroupId, b.GroupId);
-                if (!pairs.TryGetValue(key, out var acc)) acc = (a, b, 0, 0, 0, new List<string>());
+                if (!pairs.TryGetValue(key, out var acc)) acc = (a, b, 0, 0, 0, new List<string>(), new Dictionary<string, int>(StringComparer.Ordinal));
+                acc.Kinds[file.Kind.Name] = acc.Kinds.GetValueOrDefault(file.Kind.Name) + 1;
                 acc.Files++;
                 if (winnerGroup == a.GroupId) acc.AWins++;
                 else if (winnerGroup == b.GroupId) acc.BWins++;
@@ -323,16 +369,26 @@ public static class ConflictsCollector
         }
 
         return pairs.Values
-            .Select(p => new ModPairRow
+            .Select(p =>
             {
-                ModA = p.A.ModName,
-                RankA = p.A.Rank,
-                ModB = p.B.ModName,
-                RankB = p.B.Rank,
-                Files = p.Files,
-                AWins = p.AWins,
-                BWins = p.BWins,
-                SamplePaths = p.Samples,
+                var row = new ModPairRow
+                {
+                    GroupA = p.A.GroupId,
+                    GroupB = p.B.GroupId,
+                    ModA = p.A.ModName,
+                    RankA = p.A.Rank,
+                    ModB = p.B.ModName,
+                    RankB = p.B.Rank,
+                    Files = p.Files,
+                    AWins = p.AWins,
+                    BWins = p.BWins,
+                    SamplePaths = p.Samples,
+                };
+                var kinds = string.Join(", ", p.Kinds.OrderByDescending(k => k.Value).Select(k => $"{k.Value:N0} × {k.Key}"));
+                var sameMod = ConflictExplainer.LooksLikeSameMod(p.A.ModName, p.B.ModName)
+                              || (p.A.Source.Length > 0 && p.B.Source.Length > 0 && ConflictExplainer.LooksLikeSameMod(p.A.Source, p.B.Source));
+                row.Description = ConflictExplainer.DescribePair(row, sameMod, kinds);
+                return row;
             })
             .OrderByDescending(p => p.Files)
             .ThenBy(p => p.ModA, StringComparer.OrdinalIgnoreCase)
@@ -426,6 +482,7 @@ public static class ConflictsCollector
         var sb = new StringBuilder();
         foreach (var line in header) sb.AppendLine(line);
         sb.AppendLine("Order: #rank is the position in the conflict order; the highest rank's copy is USED, the rest are hidden.");
+        sb.AppendLine($"Severity: {snapshot.Files.Count(f => f.Severity == ConflictSeverity.High):N0} high, {snapshot.Files.Count(f => f.Severity == ConflictSeverity.Medium):N0} medium, {snapshot.Files.Count(f => f.Severity == ConflictSeverity.Low):N0} low.");
         sb.AppendLine();
 
         sb.AppendLine($"==== FILES ({snapshot.Files.Count:N0}) ====");
@@ -433,6 +490,8 @@ public static class ConflictsCollector
         {
             sb.AppendLine(file.Header);
             foreach (var p in file.Providers) sb.AppendLine("    " + p.Line);
+            foreach (var line in file.Description.Split('\n')) sb.AppendLine(line.Length == 0 ? string.Empty : "    " + line);
+            sb.AppendLine();
         }
         sb.AppendLine();
 
@@ -442,6 +501,7 @@ public static class ConflictsCollector
             sb.AppendLine(pair.Header);
             sb.AppendLine("    " + pair.Outcome);
             sb.AppendLine("    " + pair.Samples);
+            sb.AppendLine("    " + pair.Description);
         }
         sb.AppendLine();
 
@@ -451,6 +511,7 @@ public static class ConflictsCollector
             sb.AppendLine(mod.Header);
             sb.AppendLine("    " + mod.Counts);
             sb.AppendLine("    " + mod.OpponentText);
+            sb.AppendLine("    " + mod.Description);
         }
         sb.AppendLine();
 
@@ -464,11 +525,13 @@ public static class ConflictsCollector
     {
         static string Q(string s) => "\"" + s.Replace("\"", "\"\"") + "\"";
         var sb = new StringBuilder();
-        sb.AppendLine("Location,Path,Rank,Priority,Mod,Used,Removes file,Size bytes,xxHash3,Download,Collection,Loadout item id");
+        sb.AppendLine("Severity,File type,Location,Path,Rank,Priority,Mod,Used,Removes file,Size bytes,xxHash3,Download,Collection,Loadout item id,Problem");
         foreach (var file in snapshot.Files)
         foreach (var p in file.Providers)
         {
-            sb.Append(Q(file.Location)).Append(',')
+            sb.Append(file.SeverityText).Append(',')
+              .Append(Q(file.Kind.Name)).Append(',')
+              .Append(Q(file.Location)).Append(',')
               .Append(Q(file.Path)).Append(',')
               .Append(p.Rank.ToString(CultureInfo.InvariantCulture)).Append(',')
               .Append(p.Priority.ToString(CultureInfo.InvariantCulture)).Append(',')
@@ -479,7 +542,8 @@ public static class ConflictsCollector
               .Append(Q(p.Hash)).Append(',')
               .Append(Q(p.Source)).Append(',')
               .Append(Q(p.Collection)).Append(',')
-              .Append(p.ItemId.Value.ToString(CultureInfo.InvariantCulture))
+              .Append(p.ItemId.Value.ToString(CultureInfo.InvariantCulture)).Append(',')
+              .Append(Q(file.Description.Replace("\n\n", " | ")))
               .AppendLine();
         }
         return sb.ToString();
