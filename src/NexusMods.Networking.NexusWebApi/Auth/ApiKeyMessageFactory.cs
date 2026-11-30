@@ -27,10 +27,15 @@ public class ApiKeyMessageFactory(IConnection conn) : BaseHttpMessageFactory, IA
     {
         get
         {
+            // Afterburn: the key saved from the login dialog (encrypted) comes first; an old key left in the database
+            // by earlier versions is only a fallback, so it can never override a newer key.
+            var stored = EnvironmentApiKey;
+            if (!string.IsNullOrWhiteSpace(stored)) return stored;
+
             var value = NexusMods.Networking.NexusWebApi.Auth.ApiKey.Get(conn.Db);
             if (!string.IsNullOrWhiteSpace(value)) return value;
 
-            return EnvironmentApiKey ?? throw new Exception("No API key set");
+            throw new Exception("No API key set");
         }
     }
 
@@ -55,6 +60,9 @@ public class ApiKeyMessageFactory(IConnection conn) : BaseHttpMessageFactory, IA
     /// <param name="apiKey">The new API key set.</param>
     public async ValueTask SetApiKey(string apiKey)
     {
+        // Afterburn security: keep the key encrypted outside the database. Only fall back to the database (as the
+        // original app did) if the encrypted store can't be written.
+        if (ApiKeyStore.Save(apiKey)) return;
         await Auth.ApiKey.Set(conn, apiKey);
     }
 

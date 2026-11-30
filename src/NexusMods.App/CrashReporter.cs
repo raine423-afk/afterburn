@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.RegularExpressions;
 using NexusMods.Sdk;
 
 namespace NexusMods.App;
@@ -97,17 +96,9 @@ internal static class CrashReporter
         return Redact(sb.ToString());
     }
 
-    // Keep the user name out of the log.
-    private static string Redact(string text)
-    {
-        try
-        {
-            var user = Environment.UserName;
-            if (!string.IsNullOrWhiteSpace(user)) text = Regex.Replace(text, Regex.Escape(user), "<user>", RegexOptions.IgnoreCase);
-        }
-        catch { /* ignored */ }
-        return text;
-    }
+    // Afterburn: keep the user name, download keys, tokens and sign-in codes out of the log. It may be pasted
+    // into a public GitHub issue.
+    private static string Redact(string text) => NexusMods.Sdk.LogRedactor.Redact(text);
 
     private static void CopyToClipboard(string text)
     {

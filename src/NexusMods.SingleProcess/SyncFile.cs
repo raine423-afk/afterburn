@@ -119,13 +119,31 @@ public class SyncFile
     /// </summary>
     private static Process? GetProcessById(int pid)
     {
+        if (pid <= 0) return null;
+        Process? process = null;
         try
         {
-            var process = Process.GetProcessById(pid);
-            return process.Id == 0 ? null : process;
+            process = Process.GetProcessById(pid);
+            if (process.Id == 0 || process.HasExited) return Discard(process);
+
+            // Afterburn security: the sync file keeps the process id of the last main process. If that Afterburn
+            // crashed, Windows can reuse the id for any other program (Steam, the game…). Only treat the process as
+            // the main Afterburn if it is the same program as us; otherwise Afterburn would refuse to start, or
+            // CleanupUnresponsiveProcesses would kill an unrelated program and everything it started.
+            using var current = Process.GetCurrentProcess();
+            if (!string.Equals(process.ProcessName, current.ProcessName, StringComparison.OrdinalIgnoreCase))
+                return Discard(process);
+
+            return process;
         }
         catch (Exception)
         {
+            return Discard(process);
+        }
+
+        static Process? Discard(Process? p)
+        {
+            try { p?.Dispose(); } catch { /* ignored */ }
             return null;
         }
     }

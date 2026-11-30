@@ -73,7 +73,10 @@ public static class ApiKeyStore
 
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+            // Afterburn security: the key travels in a custom header, which .NET keeps when following a redirect, even to
+            // another site. Never follow redirects here; Nexus answers this endpoint directly.
+            using var handler = new HttpClientHandler { AllowAutoRedirect = false };
+            using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
             using var request = new HttpRequestMessage(HttpMethod.Get, ClientConfig.LegacyApiEndpoint + "/users/validate.json");
             request.Headers.Add("apikey", key);
             request.Headers.Add(BaseHttpMessageFactory.HeaderApplicationName, NexusMods.Sdk.ApplicationConstants.UserAgent.ApplicationName);
@@ -82,6 +85,8 @@ public static class ApiKeyStore
 
             if (response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
                 return (false, "Nexus Mods didn't accept that key. Copy it again from your API page and try again.");
+            if ((int)response.StatusCode is >= 300 and < 400)
+                return (false, $"Nexus Mods answered with an unexpected redirect (error {(int)response.StatusCode}), so the key wasn't sent anywhere else. Try again in a few minutes.");
             if (!response.IsSuccessStatusCode)
             {
                 // Afterburn: Nexus is busy (e.g. 429 after a big collection download) and can't say whether the
@@ -114,6 +119,22 @@ public static class ApiKeyStore
         }
 
         return (true, "API key saved. Close Afterburn completely (check the tray icon too) and open it again to finish logging in.");
+    }
+
+    /// <summary>
+    /// Afterburn: saves a key (encrypted for this Windows user) without checking it with Nexus Mods. Used by the
+    /// set-api-key command, so the key is never written to the database in plain text.
+    /// </summary>
+    public static bool Save(string key)
+    {
+        var clean = Clean(key);
+        if (clean is null || !TryWriteFile(clean)) return false;
+        lock (Gate)
+        {
+            _loaded = true;
+            _cached = clean;
+        }
+        return true;
     }
 
     private static (bool Success, string Message) SaveUnchecked(string key, string message)

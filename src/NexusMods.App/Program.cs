@@ -555,7 +555,9 @@ public class Program
 
         try
         {
-            process.Kill(entireProcessTree: true);
+            // Afterburn: only the stuck Afterburn itself. Its process tree includes games and tools it launched
+            // (Cyberpunk, REDmod…), which must keep running.
+            process.Kill(entireProcessTree: false);
         }
         catch (Exception e)
         {

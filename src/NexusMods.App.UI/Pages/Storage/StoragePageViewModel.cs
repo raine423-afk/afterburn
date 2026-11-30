@@ -121,7 +121,7 @@ public class StoragePageViewModel : APageViewModel<IStoragePageViewModel>, IStor
 
         this.WhenActivated(disposables =>
         {
-            RefreshCommand.Execute().Subscribe().DisposeWith(disposables);
+            RefreshCommand.Execute().Subscribe(_ => { }, e => _logger.LogError(e, "Couldn't refresh the Storage page")).DisposeWith(disposables);
         });
     }
 
@@ -400,7 +400,7 @@ public class StoragePageViewModel : APageViewModel<IStoragePageViewModel>, IStor
                     {
                         using var reader = new StreamReader(new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
                         using var writer = new StreamWriter(zip.CreateEntry("afterburn/nexusmods.app.main.current.log").Open());
-                        writer.Write(RedactUser(reader.ReadToEnd()));
+                        writer.Write(LogRedactor.Redact(reader.ReadToEnd()));
                         added++;
                     }
                 }
@@ -428,22 +428,7 @@ public class StoragePageViewModel : APageViewModel<IStoragePageViewModel>, IStor
         }
     }
 
-    private static string RedactUser(string text)
-    {
-        try
-        {
-            var user = Environment.UserName;
-            if (string.IsNullOrWhiteSpace(user) || user.Length < 2) return text;
-            return text
-                .Replace($"\\Users\\{user}", "\\Users\\<user>", StringComparison.OrdinalIgnoreCase)
-                .Replace($"/Users/{user}", "/Users/<user>", StringComparison.OrdinalIgnoreCase)
-                .Replace($"/home/{user}", "/home/<user>", StringComparison.OrdinalIgnoreCase);
-        }
-        catch
-        {
-            return text;
-        }
-    }
+    private static string RedactUser(string text) => LogRedactor.RedactUser(text);
 
     private string BuildModList(Loadout.ReadOnly loadout)
     {

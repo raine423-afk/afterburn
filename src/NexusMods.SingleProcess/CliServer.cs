@@ -134,6 +134,15 @@ public sealed class CliServer : IHostedService, IDisposable
             var (arguments, renderer) = await ProxiedRenderer.Create(_serviceProvider, stream);
             await _configurator.RunAsync(arguments ?? [], renderer, Token);
         }
+        catch (OperationCanceledException) when (Token.IsCancellationRequested)
+        {
+            // shutting down
+        }
+        catch (Exception e)
+        {
+            // Afterburn: nothing awaits this task, so log instead of leaving the error unobserved.
+            _logger.LogWarning(e, "A command from another Afterburn process failed");
+        }
         finally
         {
             client.Dispose();
