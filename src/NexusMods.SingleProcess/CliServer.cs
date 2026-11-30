@@ -90,8 +90,16 @@ public sealed class CliServer : IHostedService, IDisposable
                 found.NoDelay = true; // Disable Nagle's algorithm to reduce delay.
 
                 var id = Guid.NewGuid();
-                var task = Task.Run(() => HandleClientAsync(id, found), Token);
-                _ = _runningClients.GetOrAdd(id, task);
+                // Afterburn: register the client before it starts, so a client that finishes immediately can't
+                // remove itself first and leave a stale entry behind (which StopAsync would then wait on).
+                var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var task = Task.Run(async () =>
+                {
+                    await started.Task.ConfigureAwait(false);
+                    await HandleClientAsync(id, found).ConfigureAwait(false);
+                }, Token);
+                _runningClients[id] = task;
+                started.TrySetResult();
 
                 _logger.LogInformation("Accepted TCP connection from {RemoteEndPoint}", ((IPEndPoint)found.Client.RemoteEndPoint!).Port);
             }
