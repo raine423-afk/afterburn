@@ -67,6 +67,12 @@
     <PackageVersion Include="NetEscapades.EnumGenerators" Version="1.0.0-beta07" PrivateAssets="all" ExcludeAssets="compile;runtime" />
     <!-- Afterburn: pin the patched version of Avalonia's D-Bus dependency (GHSA-xrw6-gwf8-vvr9, fixed in 0.21.3). -->
     <PackageVersion Include="Tmds.DBus.Protocol" Version="0.21.3" />
+    <!-- Afterburn security: fixed versions of packages that only come in indirectly (all have known vulnerabilities
+         in the older versions other packages ask for). -->
+    <PackageVersion Include="System.Net.Http" Version="4.3.4" />
+    <PackageVersion Include="System.Text.RegularExpressions" Version="4.3.1" />
+    <PackageVersion Include="System.Formats.Asn1" Version="9.0.23" />
+    <PackageVersion Include="Magick.NET-Q16-AnyCPU" Version="14.17.2" />
     <PackageVersion Include="Avalonia" Version="11.3.5" />
     <PackageVersion Include="Avalonia.Controls.DataGrid" Version="11.3.5" />
     <PackageVersion Include="Avalonia.Controls.TreeDataGrid" Version="11.1.1" />

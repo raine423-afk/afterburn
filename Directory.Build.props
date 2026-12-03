@@ -1,6 +1,9 @@
 <Project>
     <PropertyGroup>
         <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+        <!-- Afterburn security: the versions in Directory.Packages.props also apply to packages that come in
+             indirectly, so a fixed version listed there can't be undercut by an older indirect one. -->
+        <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
     </PropertyGroup>
 
     <PropertyGroup>
