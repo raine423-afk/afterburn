@@ -1,0 +1,113 @@
+name: Security checks
+
+# Afterburn: runs on every change to main, on pull requests, and weekly (new vulnerabilities are published all the
+# time, even when the code doesn't change).
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  vulnerable-packages:
+    name: Known-vulnerable packages (direct and indirect)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '9.x'
+      - name: Restore
+        run: dotnet restore NexusMods.App.sln -nologo
+      - name: List vulnerable packages
+        shell: bash
+        run: |
+          # nuget.org occasionally fails a lookup; retry so a network blip isn't mistaken for a result.
+          for attempt in 1 2 3; do
+            set +e
+            dotnet list NexusMods.App.sln package --vulnerable --include-transitive > vulnerable.txt 2>&1
+            code=$?
+            set -e
+            cat vulnerable.txt
+            if grep -q "has the following vulnerable packages" vulnerable.txt; then
+              echo "::error::Vulnerable packages found (see the list above)"
+              exit 1
+            fi
+            if [ $code -eq 0 ] && ! grep -q "^error" vulnerable.txt; then
+              echo "No known-vulnerable packages ($(grep -c 'has no vulnerable packages' vulnerable.txt) projects checked)."
+              exit 0
+            fi
+            echo "::warning::The check couldn't reach nuget.org (attempt $attempt of 3); retrying"
+            sleep $((attempt * 20))
+          done
+          echo "::error::Couldn't check packages: nuget.org didn't answer after 3 attempts"
+          exit 1
+
+  codeql:
+    name: CodeQL static analysis (C#)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '9.x'
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: csharp
+          build-mode: none
+          queries: security-extended
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: '/language:csharp'
+          output: sarif-results
+          upload: never
+      - name: Summary of findings
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, json
+          total = 0
+          extracted = 0
+          for path in glob.glob('sarif-results/*.sarif'):
+              data = json.load(open(path))
+              for run in data.get('runs', []):
+                  for inv in run.get('invocations', []):
+                      for note in inv.get('toolExecutionNotifications', []):
+                          if note.get('descriptor', {}).get('id', '').endswith('successfully-extracted-files'):
+                              extracted += 1
+                  rules = {}
+                  for r in run.get('tool', {}).get('driver', {}).get('rules', []):
+                      rules[r['id']] = r
+                  for res in run.get('results', []):
+                      total += 1
+                      rule = rules.get(res.get('ruleId'), {})
+                      sev = rule.get('properties', {}).get('security-severity', '-')
+                      loc = res['locations'][0]['physicalLocation']
+                      print(f"FINDING | {res.get('ruleId')} | sev {sev} | {res.get('level')} | {loc['artifactLocation']['uri']}:{loc.get('region', {}).get('startLine')} | {res['message']['text'][:200]}")
+          print(f"C# FILES ANALYSED: {extracted}")
+          print(f"TOTAL FINDINGS: {total}")
+          if extracted == 0:
+              raise SystemExit("CodeQL analysed no files, so the result can't be trusted")
+          PY
+      - name: Upload to the Security tab
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: sarif-results
+          category: '/language:csharp'

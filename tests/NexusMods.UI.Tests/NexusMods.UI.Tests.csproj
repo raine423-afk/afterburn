@@ -32,4 +32,8 @@
         <DependentUpon>IconUtilsTests.cs</DependentUpon>
       </None>
     </ItemGroup>
+    <!-- Afterburn security: fixed version of an indirect package with a known vulnerability (GHSA-9pp9-cfwx-54rm). -->
+    <ItemGroup>
+        <PackageReference Include="Magick.NET-Q16-AnyCPU" />
+    </ItemGroup>
 </Project>

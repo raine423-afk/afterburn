@@ -35,4 +35,11 @@
         <PackageReference Include="coverlet.collector" />
         <PackageReference Include="GitHubActionsTestLogger" />
     </ItemGroup>
+    <!-- Afterburn security: test tools ask for old versions of these, which have known vulnerabilities
+         (GHSA-7jgj-8wvc-jh57, GHSA-cmhx-cq75-c4mj, GHSA-hh2w-p6rv-4g7w); use fixed versions. -->
+    <ItemGroup>
+        <PackageReference Include="System.Net.Http" />
+        <PackageReference Include="System.Text.RegularExpressions" />
+        <PackageReference Include="System.Text.Json" />
+    </ItemGroup>
 </Project>

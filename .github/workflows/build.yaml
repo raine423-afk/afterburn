@@ -17,10 +17,11 @@ jobs:
     permissions:
       contents: read
     env:
-      # Optional code signing: add these two repository secrets (Settings -> Secrets and variables -> Actions)
-      # to sign Afterburn.exe and the installer. Without them, the build still works but is unsigned.
-      SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
-      SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
+      # Optional code signing: add the repository secrets SIGN_PFX_BASE64 and SIGN_PFX_PASSWORD (Settings ->
+      # Secrets and variables -> Actions) to sign Afterburn.exe and the installer. Without them the build still
+      # works but is unsigned. Security: the secrets themselves are only given to the two signing steps, never to
+      # the restore/build steps that run third-party package code. This flag only says whether they exist.
+      HAS_SIGNING_CERT: ${{ secrets.SIGN_PFX_BASE64 != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,8 +44,11 @@ jobs:
             Write-Host "::warning title=Vulnerable dependencies::A NuGet package used by Afterburn has a known vulnerability. See the job summary."
           }
       - name: Sign Afterburn.exe (only if a certificate is configured)
-        if: env.SIGN_PFX_BASE64 != ''
+        if: env.HAS_SIGNING_CERT == 'true'
         shell: pwsh
+        env:
+          SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
+          SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
         run: |
           $pfx = Join-Path $env:RUNNER_TEMP "sign.pfx"
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_BASE64))
@@ -82,8 +86,11 @@ jobs:
           name: Afterburn-win-x64
           path: publish/
       - name: Sign the installer (only if a certificate is configured)
-        if: env.SIGN_PFX_BASE64 != ''
+        if: env.HAS_SIGNING_CERT == 'true'
         shell: pwsh
+        env:
+          SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
+          SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
         run: |
           $pfx = Join-Path $env:RUNNER_TEMP "sign.pfx"
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_BASE64))

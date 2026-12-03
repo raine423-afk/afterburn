@@ -19,4 +19,9 @@
       <ProjectReference Include="..\..\src\NexusMods.DataModel\NexusMods.DataModel.csproj" />
       <ProjectReference Include="..\..\tests\NexusMods.DataModel.Tests\NexusMods.DataModel.Tests.csproj" />
     </ItemGroup>
+    <!-- Afterburn security: fixed versions of old indirect packages with known vulnerabilities. -->
+    <ItemGroup>
+        <PackageReference Include="System.Net.Http" />
+        <PackageReference Include="System.Text.RegularExpressions" />
+    </ItemGroup>
 </Project>
