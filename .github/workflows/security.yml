@@ -31,12 +31,26 @@ jobs:
       - name: List vulnerable packages
         shell: bash
         run: |
-          dotnet list NexusMods.App.sln package --vulnerable --include-transitive 2>&1 | tee vulnerable.txt
-          if grep -q "has the following vulnerable packages" vulnerable.txt; then
-            echo "::error::Vulnerable packages found (see the list above)"
-            exit 1
-          fi
-          echo "No known-vulnerable packages."
+          # nuget.org occasionally fails a lookup; retry so a network blip isn't mistaken for a result.
+          for attempt in 1 2 3; do
+            set +e
+            dotnet list NexusMods.App.sln package --vulnerable --include-transitive > vulnerable.txt 2>&1
+            code=$?
+            set -e
+            cat vulnerable.txt
+            if grep -q "has the following vulnerable packages" vulnerable.txt; then
+              echo "::error::Vulnerable packages found (see the list above)"
+              exit 1
+            fi
+            if [ $code -eq 0 ] && ! grep -q "^error" vulnerable.txt; then
+              echo "No known-vulnerable packages ($(grep -c 'has no vulnerable packages' vulnerable.txt) projects checked)."
+              exit 0
+            fi
+            echo "::warning::The check couldn't reach nuget.org (attempt $attempt of 3); retrying"
+            sleep $((attempt * 20))
+          done
+          echo "::error::Couldn't check packages: nuget.org didn't answer after 3 attempts"
+          exit 1
 
   codeql:
     name: CodeQL static analysis (C#)
@@ -68,9 +82,14 @@ jobs:
           python3 - <<'PY'
           import glob, json
           total = 0
+          extracted = 0
           for path in glob.glob('sarif-results/*.sarif'):
               data = json.load(open(path))
               for run in data.get('runs', []):
+                  for inv in run.get('invocations', []):
+                      for note in inv.get('toolExecutionNotifications', []):
+                          if note.get('descriptor', {}).get('id', '').endswith('successfully-extracted-files'):
+                              extracted += 1
                   rules = {}
                   for r in run.get('tool', {}).get('driver', {}).get('rules', []):
                       rules[r['id']] = r
@@ -80,7 +99,10 @@ jobs:
                       sev = rule.get('properties', {}).get('security-severity', '-')
                       loc = res['locations'][0]['physicalLocation']
                       print(f"FINDING | {res.get('ruleId')} | sev {sev} | {res.get('level')} | {loc['artifactLocation']['uri']}:{loc.get('region', {}).get('startLine')} | {res['message']['text'][:200]}")
+          print(f"C# FILES ANALYSED: {extracted}")
           print(f"TOTAL FINDINGS: {total}")
+          if extracted == 0:
+              raise SystemExit("CodeQL analysed no files, so the result can't be trusted")
           PY
       - name: Upload to the Security tab
         if: github.event_name != 'pull_request'
