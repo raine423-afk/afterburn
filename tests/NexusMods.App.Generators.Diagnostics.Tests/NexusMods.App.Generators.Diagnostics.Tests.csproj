@@ -15,4 +15,8 @@
         <ProjectReference Include="..\..\src\NexusMods.App.Generators.Diagnostics\NexusMods.App.Generators.Diagnostics.csproj" />
     </ItemGroup>
 
+    <!-- Afterburn security: fixed version of an indirect package with a known vulnerability (GHSA-447r-wph3-92pm). -->
+    <ItemGroup>
+        <PackageReference Include="System.Formats.Asn1" />
+    </ItemGroup>
 </Project>
