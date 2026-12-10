@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using DynamicData;
@@ -267,5 +268,35 @@ public class ApplyControlViewModel : AViewModel<IApplyControlViewModel>, IApplyC
         {
             await MessageBoxOkViewModel.ShowGameAlreadyRunningError(_serviceProvider, loadout.Installation.Name);
         }
+        // Afterburn: a tool such as REDmod failed: show what it said instead of a crash window.
+        catch (Exception e) when (FindToolFailure(e) is not null)
+        {
+            _serviceProvider.GetService<ILogger<ApplyControlViewModel>>()?.LogWarning(e, "Apply stopped because a game tool failed");
+            await MessageBoxOkViewModel.ShowToolFailedError(_serviceProvider, FindToolFailure(e)!, loadout.Installation.Name);
+        }
+        // Afterburn: anything else also gets a plain message (it used to be an "Unhandled Exception" window).
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            _serviceProvider.GetService<ILogger<ApplyControlViewModel>>()?.LogWarning(e, "Apply failed");
+            await MessageBoxOkViewModel.ShowApplyFailedError(_serviceProvider, e, loadout.Installation.Name);
+        }
+    }
+
+    internal static ToolFailedException? FindToolFailure(Exception? e)
+    {
+        for (var depth = 0; e is not null && depth < 16; e = e.InnerException, depth++)
+        {
+            if (e is ToolFailedException tool) return tool;
+            if (e is AggregateException agg)
+            {
+                foreach (var inner in agg.Flatten().InnerExceptions)
+                {
+                    var found = FindToolFailure(inner);
+                    if (found is not null) return found;
+                }
+            }
+        }
+
+        return null;
     }
 }

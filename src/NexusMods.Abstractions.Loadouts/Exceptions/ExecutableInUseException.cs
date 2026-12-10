@@ -4,7 +4,7 @@ namespace NexusMods.Abstractions.Loadouts.Exceptions;
 /// <summary>
 /// Exception thrown when an executable is in use
 /// </summary>
-public class ExecutableInUseException : Exception
+public class ExecutableInUseException : Exception, NexusMods.Sdk.IUserFacingException
 {
     /// <inheritdoc />
     public ExecutableInUseException() { }

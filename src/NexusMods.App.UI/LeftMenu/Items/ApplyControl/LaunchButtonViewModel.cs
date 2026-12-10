@@ -87,6 +87,12 @@ public class LaunchButtonViewModel : AViewModel<ILaunchButtonViewModel>, ILaunch
         {
             await MessageBoxOkViewModel.ShowGameAlreadyRunningError(_serviceProvider, marker.Installation.Name);
         }
+        // Afterburn: a tool such as REDmod failed while getting the game ready: show what it said.
+        catch (Exception e) when (ApplyControlViewModel.FindToolFailure(e) is not null)
+        {
+            _logger.LogWarning(e, "Launch stopped because a game tool failed");
+            await MessageBoxOkViewModel.ShowToolFailedError(_serviceProvider, ApplyControlViewModel.FindToolFailure(e)!, marker.Installation.Name);
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error launching game");
