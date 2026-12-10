@@ -3,6 +3,7 @@ using CliWrap;
 using DynamicData.Kernel;
 using Microsoft.Extensions.Logging;
 using NexusMods.Abstractions.Loadouts;
+using NexusMods.Abstractions.Loadouts.Exceptions;
 using NexusMods.Games.Generic;
 using NexusMods.Games.RedEngine.Cyberpunk2077.SortOrder;
 using NexusMods.Paths;
@@ -50,10 +51,22 @@ public class RedModDeployTool : ITool
         var fs = FileSystem.Shared;
         if (fs.OS.IsWindows)
         {
+            // Afterburn: a missing redMod.exe used to surface as a raw crash report.
+            if (!exe.FileExists)
+                throw new ToolFailedException(ToolDisplayName, exitCode: null,
+                    output: $"redMod.exe wasn't found at {exe}.",
+                    advice: "REDmod is a free DLC for Cyberpunk 2077. Install it in your store (Steam: Cyberpunk 2077 > Properties > DLC, tick REDmod), then press Apply again.",
+                    logFolder: null);
+
+            var toolOutput = new ToolOutputTail();
             var command = Cli.Wrap(exe.ToString())
                 .WithArguments(["deploy", "-force", "-modlist=" + loadorderFile.Path], true)
-                .WithWorkingDirectory(exe.Parent.ToString());
-            await _toolRunner.ExecuteAsync(loadout, command, true, cancellationToken);
+                .WithWorkingDirectory(exe.Parent.ToString())
+                .WithStandardOutputPipe(PipeTarget.ToDelegate(toolOutput.Add))
+                .WithStandardErrorPipe(PipeTarget.ToDelegate(toolOutput.AddError))
+                .WithValidation(CommandResultValidation.None);
+            var result = await _toolRunner.ExecuteAsync(loadout, command, true, cancellationToken);
+            ThrowIfFailed(result.ExitCode, toolOutput);
         }
         else
         {
@@ -74,12 +87,101 @@ public class RedModDeployTool : ITool
                 }
 
                 await using var batchPath = await ExtractTemporaryDeployScript();
-                var command = Cli.Wrap(batchPath.ToString()).WithArguments(["deploy", "-force", "-modlist=C:\\modlist.txt"], escape: true);
-                await _toolRunner.ExecuteAsync(loadout, command, true, cancellationToken);
+                var toolOutput = new ToolOutputTail();
+                var command = Cli.Wrap(batchPath.ToString()).WithArguments(["deploy", "-force", "-modlist=C:\\modlist.txt"], escape: true)
+                    .WithStandardOutputPipe(PipeTarget.ToDelegate(toolOutput.Add))
+                    .WithStandardErrorPipe(PipeTarget.ToDelegate(toolOutput.AddError))
+                    .WithValidation(CommandResultValidation.None);
+                var result = await _toolRunner.ExecuteAsync(loadout, command, true, cancellationToken);
+                ThrowIfFailed(result.ExitCode, toolOutput);
             }            
             else
             {
                 _logger.LogWarning("Skip running redmod, it's only supported for Steam on Linux at the moment");
+            }
+        }
+    }
+
+    private const string ToolDisplayName = "REDmod";
+
+    private const string DeployAdvice =
+        "Apply stopped because REDmod (Cyberpunk's own mod tool) reported a problem while preparing your REDmod mods. " +
+        "Its own explanation is shown below. Things that usually fix it:\n" +
+        "1. If it names a mod, update or disable that mod in Afterburn, then press Apply again.\n" +
+        "2. Close the game and anything else using its files (including REDmod or WolvenKit), then press Apply again.\n" +
+        "3. Let REDmod write to the game folder: if the game is in a protected place (such as Program Files) or your antivirus blocks redMod.exe, allow it.\n" +
+        "4. Repair the game: Steam > Cyberpunk 2077 > Properties > Installed Files > Verify integrity of game files (GOG Galaxy: Manage installation > Verify / Repair).\n" +
+        "REDmod's full output is saved in Afterburn's Logs\\ProcessLogs folder (files starting with redMod.exe).";
+
+    private static void ThrowIfFailed(int exitCode, ToolOutputTail output)
+    {
+        if (exitCode == 0) return;
+        throw new ToolFailedException(ToolDisplayName, exitCode, output.Summary(), DeployAdvice, logFolder: null);
+    }
+
+    /// <summary>
+    /// Afterburn: keeps the last lines a tool printed (and the lines that look like errors), so a failure can say why
+    /// without holding thousands of lines in memory.
+    /// </summary>
+    internal sealed class ToolOutputTail
+    {
+        private const int MaxTail = 25;
+        private const int MaxErrors = 15;
+        private const int MaxLineLength = 300;
+        private readonly object _gate = new();
+        private readonly Queue<string> _tail = new();
+        private readonly Queue<string> _errors = new();
+
+        public void Add(string line) => Add(line, isStdErr: false);
+
+        public void AddError(string line) => Add(line, isStdErr: true);
+
+        private void Add(string line, bool isStdErr)
+        {
+            if (string.IsNullOrWhiteSpace(line)) return;
+            line = line.TrimEnd();
+            if (line.Length > MaxLineLength) line = line[..MaxLineLength] + "…";
+            var looksLikeError = isStdErr
+                                 || line.Contains("error", StringComparison.OrdinalIgnoreCase)
+                                 || line.Contains("fail", StringComparison.OrdinalIgnoreCase)
+                                 || line.Contains("invalid", StringComparison.OrdinalIgnoreCase)
+                                 || line.Contains("exception", StringComparison.OrdinalIgnoreCase)
+                                 || line.Contains("not found", StringComparison.OrdinalIgnoreCase)
+                                 || line.Contains("non-existant", StringComparison.OrdinalIgnoreCase)
+                                 || line.Contains("non-existent", StringComparison.OrdinalIgnoreCase)
+                                 || line.Contains("cannot", StringComparison.OrdinalIgnoreCase)
+                                 || line.Contains("can't", StringComparison.OrdinalIgnoreCase);
+            lock (_gate)
+            {
+                _tail.Enqueue(line);
+                while (_tail.Count > MaxTail) _tail.Dequeue();
+                if (!looksLikeError) return;
+                _errors.Enqueue(line);
+                while (_errors.Count > MaxErrors) _errors.Dequeue();
+            }
+        }
+
+        public string Summary()
+        {
+            lock (_gate)
+            {
+                var lines = new List<string>();
+                if (_errors.Count > 0)
+                {
+                    lines.AddRange(_errors);
+                    var rest = _tail.Where(l => !_errors.Contains(l)).ToList();
+                    if (rest.Count > 0)
+                    {
+                        lines.Add("--- last lines ---");
+                        lines.AddRange(rest.TakeLast(10));
+                    }
+                }
+                else
+                {
+                    lines.AddRange(_tail);
+                }
+
+                return string.Join("\n", lines);
             }
         }
     }

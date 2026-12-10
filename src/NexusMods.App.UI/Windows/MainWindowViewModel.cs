@@ -349,6 +349,21 @@ public class MainWindowViewModel : AViewModel<IMainWindowViewModel>, IMainWindow
         return source.Exceptions
             .Subscribe(msg =>
                 {
+                    // Afterburn: errors Afterburn can explain get their own message instead of a crash window, whichever
+                    // part of the app hit them (switching loadouts, Apply from the changes view, removing a game...).
+                    var toolFailure = NexusMods.App.UI.LeftMenu.Items.ApplyControlViewModel.FindToolFailure(msg.Exception);
+                    if (toolFailure is not null)
+                    {
+                        Task.Run(() => MessageBoxOkViewModel.ShowToolFailedError(provider, toolFailure, "your game"));
+                        return;
+                    }
+
+                    if (IsGameRunningError(msg.Exception))
+                    {
+                        Task.Run(() => MessageBoxOkViewModel.ShowGameAlreadyRunningError(provider, "the game"));
+                        return;
+                    }
+
                     var title = "Unhandled Exception";
                     var description = msg.Message;
                     string? details = null;
@@ -364,6 +379,17 @@ public class MainWindowViewModel : AViewModel<IMainWindowViewModel>, IMainWindow
                     Task.Run(() => MessageBoxOkViewModel.Show(provider, title, description, details));
                 }
             );
+    }
+
+    private static bool IsGameRunningError(Exception? e)
+    {
+        for (var depth = 0; e is not null && depth < 16; e = e.InnerException, depth++)
+        {
+            if (e is NexusMods.Abstractions.Loadouts.Exceptions.ExecutableInUseException) return true;
+            if (e is AggregateException agg && agg.Flatten().InnerExceptions.Any(x => IsGameRunningError(x))) return true;
+        }
+
+        return false;
     }
 
     internal void OnClose()
