@@ -25,7 +25,8 @@ public class SettingPathsViewModel : AViewModel<ISettingPathsViewModel>, ISettin
     public IStorageProvider? StorageProvider { get; set; }
     public ReactiveCommand CommandChangeLocation { get; }
 
-    public SettingPathsViewModel(IOSInterop osInterop, ConfigurablePathsContainer pathsContainer)
+    public SettingPathsViewModel(IOSInterop osInterop, ConfigurablePathsContainer pathsContainer,
+        ISettingsManager? settingsManager = null, IWindowNotificationService? notificationService = null)
     {
         ConfigurablePathsContainer = pathsContainer;
 
@@ -43,6 +44,16 @@ public class SettingPathsViewModel : AViewModel<ISettingPathsViewModel>, ISettin
                 if (localPath is null) return;
 
                 ConfigurablePathsContainer.CurrentValue = [new ConfigurablePath(null, localPath)];
+
+                // Afterburn: save the new folder straight away. Before, it was only kept if the Save button at the
+                // bottom of the settings page was pressed, so restarting without it silently went back to the old
+                // folder.
+                if (settingsManager is not null && ConfigurablePathsContainer.HasChanged)
+                {
+                    ConfigurablePathsContainer.Update(settingsManager);
+                    if (notificationService is not null)
+                        Avalonia.Threading.Dispatcher.UIThread.Post(() => notificationService.ShowToast("Folder saved. Restart Afterburn to start using it.", ToastNotificationVariant.Success));
+                }
             }, awaitOperation: AwaitOperation.Drop, configureAwait: false, maxSequential: 1
         );
 
@@ -72,7 +83,9 @@ public class SettingPathsFactory : IInteractionControlFactory<ConfigurablePathsC
                  value: propertyConfig.GetValueCasted<ConfigurablePath[]>(settingsManager),
                  defaultValue: propertyConfig.GetDefaultValueCasted<ConfigurablePath[]>(settingsManager),
                  config: propertyConfig
-             )
+             ),
+             settingsManager: settingsManager,
+             notificationService: serviceProvider.GetService<IWindowNotificationService>()
         );
     }
 }
