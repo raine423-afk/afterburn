@@ -50,6 +50,35 @@ Good to know:
 
 Free Nexus Mods accounts must click each mod's download on the website. This is a Nexus Mods rule, and Afterburn walks you through it. Premium accounts download everything automatically.
 
+## Removing a Cyberpunk 2077 collection
+
+Removing a collection is up to three steps. Step 1 takes the collection's mods out of your game. Steps 2 and 3 are optional and free up disk space.
+
+**1. Uninstall the collection and its mods**
+
+1. In the left menu, under your Cyberpunk 2077 loadout, right-click the collection's name and choose **Uninstall Collection**.
+   You can also open the collection, click the **⋮** (More) button at the top and choose **Uninstall Collection**.
+2. Click **Delete** to confirm.
+3. Click **Apply** at the bottom of the left menu. This is the step that actually removes the collection's files from your game folder. Until you press Apply, the game stays as it was.
+
+Your other mods aren't touched. The collection stays in your Library, so you can install it again later without downloading it again.
+
+**2. Remove the collection from your Library (optional)**
+
+1. Go to **Library → Collections** and open the collection.
+2. Click the **⋮** button at the top of its page and choose **Delete collection revision**, then confirm.
+
+This removes the collection's entry. The mod files it downloaded are still in your Library.
+
+**3. Delete the downloaded mod files to free up space (optional)**
+
+1. Go to **Library → Mods**.
+2. Select the mods you want to delete: click the first one, then hold **Shift** and click the last one to select everything in between. Hold **Ctrl** and click to add or remove single mods.
+3. Click **Delete** and confirm.
+4. Go to **Storage** and click **Clean up unused files**. Afterburn shows how much space was freed.
+
+If a mod is still used by another collection or loadout, Afterburn tells you before deleting it.
+
 ## Status
 
 Afterburn is in **testing**. Under the Nexus Mods [API Acceptable Use Policy](https://help.nexusmods.com/article/114-api-acceptable-use-policy), apps for the public must be registered with Nexus Mods before they use the API. **Afterburn's registration is pending.** Until it's approved:
