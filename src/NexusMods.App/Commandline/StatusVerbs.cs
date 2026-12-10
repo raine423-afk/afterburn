@@ -1,5 +1,5 @@
+using System.Globalization;
 using System.Diagnostics;
-using Humanizer;
 using Microsoft.Extensions.DependencyInjection;
 using NexusMods.Abstractions.Cli;
 using NexusMods.Sdk.ProxyConsole;
@@ -38,13 +38,34 @@ public static class StatusVerbs
     [Verb(HeartbeatCommand, "Returns process uptime for Afterburn.")]
     private static async Task<int> Heartbeat([Injected] IRenderer renderer)
     {
-        var process = Process.GetCurrentProcess();
-        
-        var startTime = process.StartTime;
-        var uptime = DateTime.Now - startTime;
-        
-        await renderer.TextLine($"ProcessId: {process.Id} Uptime: {uptime.Humanize()}");
+        using var process = Process.GetCurrentProcess();
+
+        // Afterburn: this is the "are you alive?" check another Afterburn sends before showing the window. It must
+        // never fail, so it no longer uses Humanizer (whose text lookup failed here and popped up an error dialog);
+        // the uptime is written in a fixed, language-independent form instead.
+        var uptimeText = "unknown";
+        try
+        {
+            var uptime = DateTime.Now - process.StartTime;
+            uptimeText = FormatUptime(uptime < TimeSpan.Zero ? TimeSpan.Zero : uptime);
+        }
+        catch (Exception)
+        {
+            // StartTime can be unavailable; the process id is what matters.
+        }
+
+        await renderer.TextLine(string.Create(CultureInfo.InvariantCulture, $"ProcessId: {process.Id} Uptime: {uptimeText}"));
 
         return 0;
+    }
+
+    internal static string FormatUptime(TimeSpan uptime)
+    {
+        var days = (long)uptime.TotalDays;
+        return days > 0
+            ? string.Create(CultureInfo.InvariantCulture, $"{days}d {uptime.Hours}h {uptime.Minutes}m")
+            : uptime.Hours > 0
+                ? string.Create(CultureInfo.InvariantCulture, $"{uptime.Hours}h {uptime.Minutes}m")
+                : string.Create(CultureInfo.InvariantCulture, $"{uptime.Minutes}m {uptime.Seconds}s");
     }
 }

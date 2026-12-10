@@ -125,7 +125,23 @@ public partial class LoadoutView : R3UserControl<ILoadoutViewModel>
                         static vm => vm.LastUploadedDate,
                         static (view, lastUploaded) =>
                         {
-                            view.LastUploadedText.Text = $"{(DateTimeOffset.Now - lastUploaded).Humanize(minUnit: TimeUnit.Second)} ago";
+                            var elapsed = DateTimeOffset.Now - lastUploaded;
+                            if (elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
+                            string elapsedText;
+                            try
+                            {
+                                elapsedText = elapsed.Humanize(minUnit: TimeUnit.Second);
+                            }
+                            catch (Exception)
+                            {
+                                // Afterburn: Humanizer's text lookup can fail (seen in the heartbeat); never let a
+                                // label crash the page.
+                                elapsedText = elapsed.TotalDays >= 1 ? $"{(long)elapsed.TotalDays} days"
+                                    : elapsed.TotalHours >= 1 ? $"{(long)elapsed.TotalHours} hours"
+                                    : elapsed.TotalMinutes >= 1 ? $"{(long)elapsed.TotalMinutes} minutes"
+                                    : $"{(long)elapsed.TotalSeconds} seconds";
+                            }
+                            view.LastUploadedText.Text = $"{elapsedText} ago";
                             ToolTip.SetTip(view.LastUploadedText, lastUploaded.ToLocalTime().ToString("F"));
                         }
                     )
