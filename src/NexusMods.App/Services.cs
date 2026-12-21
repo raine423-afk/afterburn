@@ -129,6 +129,7 @@ public static class Services
     {
         // Afterburn supports Cyberpunk 2077 only.
         Games.RedEngine.Services.AddRedEngineGames(services);
+        Games.CreationEngine.Services.AddCreationEngine(services);
         return services;
     }
 }
