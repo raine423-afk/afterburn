@@ -417,7 +417,10 @@ internal sealed class FileHashesService : IFileHashesService, IDisposable, IHost
         }
         else
         {
-            throw new NotSupportedException("No way to get game files for: " + gameStore);
+            // Afterburn: the downloaded game-file list has nothing for this store (Xbox / Game Pass, for example).
+            // Return "nothing known" instead of failing every Apply; Afterburn's own record of the game folder
+            // (LocalGameFile) covers these installs.
+            _logger.LogDebug("The game file database has no files for store {Store}", gameStore);
         }
     }
 
@@ -585,7 +588,8 @@ internal sealed class FileHashesService : IFileHashesService, IDisposable, IHost
             return versionDefinition.EpicGameStoreBuilds.Select(build => LocatorId.From(build.ManifestHash.Value)).ToArray();
         }
 
-        throw new NotSupportedException("No way to get common IDs for: " + gameStore);
+        // Afterburn: no version IDs are known for this store (Xbox / Game Pass, for example).
+        return [];
     }
 
     /// <inheritdoc />

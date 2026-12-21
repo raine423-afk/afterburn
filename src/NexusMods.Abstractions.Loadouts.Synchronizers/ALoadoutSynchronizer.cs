@@ -42,45 +42,73 @@ public partial class ALoadoutSynchronizer : ILoadoutSynchronizer
     /// </summary>
     private static Size MaximumBackupSize => Size.GB * 5;
 
-    // Afterburn: list of ".afterburn-tmp" files an apply is writing right now (see ActionExtractToDisk).
-    private static string PendingTempFilesList => Path.Combine(
+    // Afterburn: lists of ".afterburn-tmp" files that applies are writing right now (see ActionExtractToDisk). Each
+    // apply writes its own list, so one apply's clean-up never touches the files of another apply that is still running
+    // (two games can apply at the same time).
+    private static string PendingTempFilesFolder => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Afterburn", "apply-in-progress");
+
+    // The old single list, used before 1.5.0; still cleaned up if an older version left one behind.
+    private static string LegacyPendingTempFilesList => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Afterburn", "apply-in-progress.txt");
 
-    private static void WritePendingTempFiles(IEnumerable<string> paths)
+    // Lists that belong to applies running in this app right now.
+    private static readonly ConcurrentDictionary<string, byte> ActivePendingLists = new(StringComparer.OrdinalIgnoreCase);
+
+    private static string WritePendingTempFiles(IEnumerable<string> paths)
     {
+        var list = Path.Combine(PendingTempFilesFolder, Guid.NewGuid().ToString("N") + ".txt");
+        ActivePendingLists[list] = 0;
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(PendingTempFilesList)!);
-            File.WriteAllLines(PendingTempFilesList, paths);
+            Directory.CreateDirectory(PendingTempFilesFolder);
+            File.WriteAllLines(list, paths);
         }
         catch { /* only used for clean-up */ }
+        return list;
     }
 
-    private static void ClearPendingTempFiles()
+    private static void ClearPendingTempFiles(string list)
     {
-        try { File.Delete(PendingTempFilesList); } catch { /* only used for clean-up */ }
+        try { File.Delete(list); } catch { /* only used for clean-up */ }
+        ActivePendingLists.TryRemove(list, out _);
     }
 
     /// <summary>
-    /// Afterburn: if the last apply was cut off (the app closed, a crash, power loss), delete the temporary files it
-    /// left behind. Only exact paths it wrote down are touched, and only ones ending in ".afterburn-tmp".
+    /// Afterburn: if an earlier apply was cut off (the app closed, a crash, power loss), delete the temporary files it
+    /// left behind. Only exact paths it wrote down are touched, only ones ending in ".afterburn-tmp", and never those of
+    /// an apply that is still running.
     /// </summary>
     private void RecoverInterruptedApply()
     {
         try
         {
-            if (!File.Exists(PendingTempFilesList)) return;
+            var lists = new List<string>();
+            if (Directory.Exists(PendingTempFilesFolder))
+                lists.AddRange(Directory.GetFiles(PendingTempFilesFolder, "*.txt").Where(l => !ActivePendingLists.ContainsKey(l)));
+            if (File.Exists(LegacyPendingTempFilesList)) lists.Add(LegacyPendingTempFilesList);
+            if (lists.Count == 0) return;
+
             var removed = 0;
-            foreach (var path in File.ReadAllLines(PendingTempFilesList))
+            foreach (var list in lists)
             {
-                if (!path.EndsWith(".afterburn-tmp", StringComparison.OrdinalIgnoreCase)) continue;
-                try
+                string[] paths;
+                try { paths = File.ReadAllLines(list); }
+                catch { continue; }
+
+                foreach (var path in paths)
                 {
-                    if (File.Exists(path)) { File.Delete(path); removed++; }
+                    if (!path.EndsWith(".afterburn-tmp", StringComparison.OrdinalIgnoreCase)) continue;
+                    try
+                    {
+                        if (File.Exists(path)) { File.Delete(path); removed++; }
+                    }
+                    catch { /* skip this one */ }
                 }
-                catch { /* skip this one */ }
+
+                try { File.Delete(list); } catch { /* try again next time */ }
             }
-            ClearPendingTempFiles();
+
             if (removed > 0) Logger.LogInformation("Removed {Count} unfinished file(s) left by an apply that was cut off", removed);
         }
         catch (Exception e)
@@ -380,6 +408,7 @@ public partial class ALoadoutSynchronizer : ILoadoutSynchronizer
         var metadata = await ReindexState(loadout.InstallationInstance);
 
         var currentItems = GetDiskStateForGame(metadata);
+        await EnsureLocalGameFiles(metadata, loadout.Rebase(), currentItems);
         var prevItems = ((ILoadoutSynchronizer)this).GetPreviouslyAppliedDiskState(metadata);
         
         return BuildSyncTree(currentItems, prevItems, loadout);
@@ -677,6 +706,9 @@ public partial class ALoadoutSynchronizer : ILoadoutSynchronizer
             .GetGameFiles((loadout.Installation.Store, loadout.LocatorIds.ToArray()))
             .Select(file => file.Path)
             .ToHashSet();
+        // Afterburn: plus the game files recorded from the user's own game folder
+        foreach (var local in LocalGameFile.FindByGame(loadout.Db, loadout.InstallationId))
+            versionFiles.Add(local.Path);
 
         // Find all files in the overrides that match a path in the new files
         var toDelete = from grp in LoadoutItem.FindByLoadout(loadout.Db, loadout).OfTypeLoadoutItemGroup().OfTypeLoadoutOverridesGroup()
@@ -904,14 +936,14 @@ public partial class ALoadoutSynchronizer : ILoadoutSynchronizer
 
             // Remember the temporary files until they are renamed, so an apply that is cut off can clean them up
             // next time (otherwise they would stay in the game folder and show up as External Changes).
-            WritePendingTempFiles(toExtractTemp.Select(static x => x.Dest.GetFullPath()));
+            var pendingList = WritePendingTempFiles(toExtractTemp.Select(static x => x.Dest.GetFullPath()));
 
             try
             {
                 await _fileStore.ExtractFiles(toExtractTemp, CancellationToken.None, UpdateStatus);
                 for (var i = 0; i < toExtract.Count; i++)
                     System.IO.File.Move(toExtractTemp[i].Dest.GetFullPath(), toExtract[i].Path.GetFullPath(), overwrite: true);
-                ClearPendingTempFiles();
+                ClearPendingTempFiles(pendingList);
             }
             catch
             {
@@ -920,7 +952,7 @@ public partial class ALoadoutSynchronizer : ILoadoutSynchronizer
                     try { System.IO.File.Delete(tempPath.GetFullPath()); }
                     catch { /* best effort */ }
                 }
-                ClearPendingTempFiles();
+                ClearPendingTempFiles(pendingList);
                 throw;
             }
 
@@ -1468,10 +1500,104 @@ public partial class ALoadoutSynchronizer : ILoadoutSynchronizer
         return new();
     }
 
+
+    #region Afterburn: local game files
+
+    /// <summary>
+    /// The game's own files: from the downloaded game-file database when it knows this install, otherwise from
+    /// Afterburn's record of the user's game folder (<see cref="LocalGameFile"/>).
+    /// </summary>
+    protected List<GameFileRecord> GameFilesWithLocalFallback(GameInstallMetadata.ReadOnly metadata, GameStore store, LocatorId[] locatorIds)
+    {
+        var known = _fileHashService.GetGameFiles((store, locatorIds)).ToList();
+        if (known.Count > 0) return known;
+
+        return LocalGameFile.FindByGame(metadata.Db, metadata)
+            .Select(file => new GameFileRecord
+            {
+                Path = file.Path,
+                Hash = file.Hash,
+                Size = file.Size,
+                MinimalHash = default,
+            })
+            .ToList();
+    }
+
+    /// <summary>
+    /// The key a record of local game files is taken for: the store plus the game version (its locator IDs).
+    /// </summary>
+    internal static string LocalGameFilesKey(GameStore store, IEnumerable<LocatorId> locatorIds)
+        => store.Value + ":" + string.Join(",", locatorIds.Select(id => id.Value).Order(StringComparer.Ordinal));
+
+    /// <summary>
+    /// For installs the downloaded game-file database doesn't cover (Starfield, every Xbox / Game Pass install),
+    /// record which files in the game folder are the game's own, so they're never deleted and "reset" keeps them.
+    /// Taken the first time the install is synchronized, and again whenever the game version changes. Files that
+    /// belong to a mod in any of this game's loadouts are never recorded as game files.
+    /// </summary>
+    protected async Task EnsureLocalGameFiles(GameInstallMetadata.ReadOnly metadata, Loadout.ReadOnly loadout, List<PathPartPair> diskState)
+    {
+        try
+        {
+            var store = metadata.Store;
+            var locatorIds = loadout.LocatorIds.ToArray();
+            if (_fileHashService.GetGameFiles((store, locatorIds)).Any()) return;
+
+            var db = Connection.Db;
+            var key = LocalGameFilesKey(store, locatorIds);
+            var existing = LocalGameFile.FindByGame(db, metadata.Id).ToArray();
+            if (existing.Length > 0 && existing.All(e => e.GameVersionKey == key)) return;
+
+            // Paths that a mod (not the "overrides" group of ingested files) puts in the game folder
+            var modPaths = new HashSet<GamePath>();
+            foreach (var otherLoadout in Loadout.All(db).Where(l => l.InstallationId.Value == metadata.Id))
+            {
+                foreach (var item in LoadoutItem.FindByLoadout(db, otherLoadout).OfTypeLoadoutItemWithTargetPath())
+                {
+                    var asItem = item.AsLoadoutItem();
+                    if (asItem.Contains(LoadoutItem.Parent) && LoadoutOverridesGroup.Load(db, asItem.ParentId).IsValid()) continue;
+                    modPaths.Add(item.TargetPath);
+                }
+            }
+
+            using var tx = Connection.BeginTransaction();
+            foreach (var old in existing)
+                tx.Delete(old.Id, recursive: false);
+
+            var count = 0;
+            foreach (var (path, part) in diskState)
+            {
+                if (path.LocationId != LocationId.Game) continue;
+                if (GamePathFilter.ShouldFilter(path)) continue;
+                if (modPaths.Contains(path)) continue;
+
+                _ = new LocalGameFile.New(tx)
+                {
+                    Path = path.ToGamePathParentTuple(metadata.Id),
+                    Hash = part.Hash,
+                    Size = part.Size,
+                    GameId = metadata.Id,
+                    GameVersionKey = key,
+                };
+                count++;
+            }
+
+            await tx.Commit();
+            Logger.LogInformation("Recorded {Count} game files for {Game} ({Key}): the game file database doesn't cover this install", count, metadata.Name, key);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Couldn't record the game's own files for {Game}", metadata.Name);
+        }
+    }
+
+    #endregion
+
     public async Task ResetToOriginalGameState(GameInstallation installation, LocatorId[] locatorIds)
     {
-        var gameState = _fileHashService.GetGameFiles((installation.LocatorResult.Store, locatorIds));
         var metadata = await ReindexState(installation);
+        // Afterburn: use the recorded game files when the game-file database knows nothing about this install
+        var gameState = GameFilesWithLocalFallback(metadata, installation.LocatorResult.Store, locatorIds);
 
         var diskStateEntries = DiskStateEntry.FindByGame(metadata.Db, metadata);
 

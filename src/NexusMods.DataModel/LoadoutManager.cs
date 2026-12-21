@@ -350,6 +350,12 @@ internal partial class LoadoutManager : ILoadoutManager
                 tx.Delete(entry, recursive: false);
             }
 
+            // Afterburn: forget the recorded game files too, so managing the game again records them afresh
+            foreach (var localFile in LocalGameFile.FindByGame(metadata.Db, metadata))
+            {
+                tx.Delete(localFile, recursive: false);
+            }
+
             if (metadata.Contains(GameInstallMetadata.LastSyncedLoadoutId))
                 tx.Retract(metadata, GameInstallMetadata.LastSyncedLoadoutId, metadata.LastSyncedLoadoutId.Value);
             if (metadata.Contains(GameInstallMetadata.LastSyncedLoadoutTransactionId))
