@@ -130,4 +130,37 @@ public class Starfield : ICreationEngineGame, IGameData<Starfield>
     public static IMod ParsePluginHeader(Stream stream, ModKey key) => StarfieldPluginHeaderReader.Read(stream, key);
 
     public GamePath PluginsFile => StarfieldKnownPaths.PluginsFile;
+
+    /// <summary>
+    /// Afterburn: Starfield reads plugins from the install's Data folder and from Documents\My Games\Starfield\Data.
+    /// A plugin in My Games\Data only loads when the install's Data has one with the same name, and then the My Games
+    /// copy wins (LOOT's libloadorder).
+    /// </summary>
+    public IReadOnlyList<GamePath> PluginFolders { get; } = [KnownPaths.Data, StarfieldKnownPaths.MyGamesData];
+
+    /// <summary>
+    /// Afterburn: the plugins Starfield always loads first, in this order (LOOT's libloadorder 18.8.2, tested on
+    /// 1.16.236). SFBGS005.esm is not a real file.
+    /// </summary>
+    public static readonly IReadOnlyList<string> ImplicitPlugins =
+    [
+        "Starfield.esm",
+        "Constellation.esm",
+        "OldMars.esm",
+        "ShatteredSpace.esm",
+        "SFBGS003.esm",
+        "SFBGS004.esm",
+        "SFBGS006.esm",
+        "SFBGS007.esm",
+        "SFBGS008.esm",
+        "SFBGS00D.esm",
+        "SFBGS047.esm",
+        "SFBGS050.esm",
+    ];
+
+    private static readonly HashSet<string> ImplicitPluginSet = new(ImplicitPlugins, StringComparer.OrdinalIgnoreCase);
+
+    public static bool IsImplicitPlugin(string fileName) => ImplicitPluginSet.Contains(fileName);
+
+    public bool IsImplicitlyActive(ModKey plugin) => IsImplicitPlugin(plugin.FileName.String);
 }

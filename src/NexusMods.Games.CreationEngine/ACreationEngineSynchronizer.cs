@@ -15,9 +15,10 @@ namespace NexusMods.Games.CreationEngine;
 public abstract class ACreationEngineSynchronizer : ALoadoutSynchronizer
 {
     private Dictionary<GamePath, IIntrinsicFile> _intrinsicFiles;
-    protected ACreationEngineSynchronizer(IServiceProvider provider, ICreationEngineGame game) : base(provider)
+    protected ACreationEngineSynchronizer(IServiceProvider provider, ICreationEngineGame game, IIntrinsicFile? pluginsFile = null) : base(provider)
     {
-        var pluginsFile = new PluginsFile(provider.GetRequiredService<ILogger<PluginsFile>>(), game, provider.GetRequiredService<ISorter>());
+        // Afterburn: a game can bring its own plugins.txt writer (Starfield does).
+        pluginsFile ??= new PluginsFile(provider.GetRequiredService<ILogger<PluginsFile>>(), game, provider.GetRequiredService<ISorter>());
         _intrinsicFiles = new Dictionary<GamePath, IIntrinsicFile>()
         {
             {pluginsFile.Path, pluginsFile},
@@ -26,7 +27,13 @@ public abstract class ACreationEngineSynchronizer : ALoadoutSynchronizer
 
     
     private static readonly GamePath SavesPath = new GamePath(LocationId.Preferences, "Saves");
-    protected override IGamePathFilter GamePathFilter { get; } = NexusMods.Abstractions.Loadouts.Synchronizers.GamePathFilters.Create(path => path.InFolder(SavesPath));
+    protected override IGamePathFilter GamePathFilter => _gamePathFilter ??= NexusMods.Abstractions.Loadouts.Synchronizers.GamePathFilters.Create(IsIgnoredPath);
+    private IGamePathFilter? _gamePathFilter;
+
+    /// <summary>
+    /// Afterburn: paths Afterburn should leave alone entirely (saves, logs, caches...).
+    /// </summary>
+    protected virtual bool IsIgnoredPath(GamePath path) => path.InFolder(SavesPath);
 
     public override Dictionary<GamePath, IIntrinsicFile> IntrinsicFiles(Loadout.ReadOnly _) => _intrinsicFiles;
     
