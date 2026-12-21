@@ -57,3 +57,25 @@ public class XboxAppManifestTests
         act.Should().Throw<InvalidDataException>();
     }
 }
+
+public class XboxGameLauncherTests
+{
+    [Fact]
+    public async Task MissingManifestGivesAClearMessage()
+    {
+        var fs = NexusMods.Paths.FileSystem.Shared;
+        var dir = Directory.CreateTempSubdirectory("afterburn-xbox-");
+        try
+        {
+            var manifest = fs.FromUnsanitizedFullPath(Path.Combine(dir.FullName, "appxmanifest.xml"));
+            var exe = fs.FromUnsanitizedFullPath(Path.Combine(dir.FullName, "Starfield.exe"));
+            var act = () => XboxGameLauncher.Run(manifest, exe, "Starfield", Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, CancellationToken.None);
+            var error = await act.Should().ThrowAsync<NexusMods.Abstractions.Loadouts.Exceptions.ToolFailedException>();
+            error.Which.Advice.Should().Contain("Xbox app");
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+}
