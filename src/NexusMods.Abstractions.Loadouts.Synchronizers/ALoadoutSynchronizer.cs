@@ -1531,7 +1531,8 @@ public partial class ALoadoutSynchronizer : ILoadoutSynchronizer
 
     /// <summary>
     /// For installs the downloaded game-file database doesn't cover (Starfield, every Xbox / Game Pass install),
-    /// record which files in the game folder are the game's own, so they're never deleted and "reset" keeps them.
+    /// record which files are the game's own (in the game folder, and the settings and other files already in its
+    /// other folders), so they're never deleted and "reset" keeps them.
     /// Taken the first time the install is synchronized, and again whenever the game version changes. Files that
     /// belong to a mod in any of this game's loadouts are never recorded as game files.
     /// </summary>
@@ -1545,6 +1546,16 @@ public partial class ALoadoutSynchronizer : ILoadoutSynchronizer
 
             var db = Connection.Db;
             var key = LocalGameFilesKey(store, locatorIds);
+            try
+            {
+                var installation = loadout.InstallationInstance;
+                if (installation.Game.GetLocalVersion(installation).HasValue)
+                    key += "@" + installation.Game.GetLocalVersion(installation).Value;
+            }
+            catch (Exception e)
+            {
+                Logger.LogDebug(e, "Couldn't read the installed version of {Game}", metadata.Name);
+            }
             var existing = LocalGameFile.FindByGame(db, metadata.Id).ToArray();
             if (existing.Length > 0 && existing.All(e => e.GameVersionKey == key)) return;
 
@@ -1567,7 +1578,6 @@ public partial class ALoadoutSynchronizer : ILoadoutSynchronizer
             var count = 0;
             foreach (var (path, part) in diskState)
             {
-                if (path.LocationId != LocationId.Game) continue;
                 if (GamePathFilter.ShouldFilter(path)) continue;
                 if (modPaths.Contains(path)) continue;
 
@@ -1593,7 +1603,7 @@ public partial class ALoadoutSynchronizer : ILoadoutSynchronizer
 
     #endregion
 
-    public async Task ResetToOriginalGameState(GameInstallation installation, LocatorId[] locatorIds)
+    public virtual async Task ResetToOriginalGameState(GameInstallation installation, LocatorId[] locatorIds)
     {
         var metadata = await ReindexState(installation);
         // Afterburn: use the recorded game files when the game-file database knows nothing about this install

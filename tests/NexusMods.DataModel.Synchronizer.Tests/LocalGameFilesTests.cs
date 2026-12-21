@@ -27,10 +27,13 @@ public class LocalGameFilesTests(ITestOutputHelper helper) : ACyberpunkIsolatedG
 
     private static readonly GamePath GameExe = new(LocationId.Game, "bin/x64/TheGame.exe");
     private static readonly GamePath GameArchive = new(LocationId.Game, "Data/TheGame - Textures.ba2");
+    // Like StarfieldPrefs.ini in Documents: the player's settings. (Kept inside the test's own game folder: the test
+    // game's other folders are shared by every test running at the same time.)
+    private static readonly GamePath PlayerSettings = new(LocationId.Game, "engine/config/UserSettings.json");
 
     private async Task WriteGameFiles()
     {
-        foreach (var (path, text) in new[] { (GameExe, "the game itself"), (GameArchive, "the game's textures") })
+        foreach (var (path, text) in new[] { (GameExe, "the game itself"), (GameArchive, "the game's textures"), (PlayerSettings, "the player's settings") })
         {
             var full = GameInstallation.Locations.ToAbsolutePath(path);
             full.Parent.CreateDirectory();
@@ -47,7 +50,7 @@ public class LocalGameFilesTests(ITestOutputHelper helper) : ACyberpunkIsolatedG
 
         var loadoutA = await CreateLoadout();
         var recorded = LocalGameFile.FindByGame(Connection.Db, loadoutA.InstallationId).Select(f => (GamePath)f.Path).ToArray();
-        recorded.Should().Contain([GameExe, GameArchive], "the game folder's files are recorded the first time the game is managed");
+        recorded.Should().Contain([GameExe, GameArchive, PlayerSettings], "the game's files are recorded the first time the game is managed");
 
         // The game files are the game, not "overrides" the user made
         var overrides = LoadoutItem.FindByLoadout(Connection.Db, loadoutA.LoadoutId).OfTypeLoadoutItemWithTargetPath()
@@ -76,6 +79,7 @@ public class LocalGameFilesTests(ITestOutputHelper helper) : ACyberpunkIsolatedG
         await Synchronizer.ResetToOriginalGameState(GameInstallation, GameInstallation.LocatorResult.LocatorIds.Distinct().ToArray());
         OnDisk(GameExe).Should().BeTrue();
         OnDisk(GameArchive).Should().BeTrue();
+        OnDisk(PlayerSettings).Should().BeTrue("the player's own settings are never deleted");
         OnDisk(userFile).Should().BeFalse();
     }
 
@@ -89,6 +93,7 @@ public class LocalGameFilesTests(ITestOutputHelper helper) : ACyberpunkIsolatedG
 
         await LoadoutManager.UnManage(GameInstallation);
 
+        OnDisk(PlayerSettings).Should().BeTrue();
         OnDisk(GameExe).Should().BeTrue();
         OnDisk(GameArchive).Should().BeTrue();
         LocalGameFile.FindByGame(Connection.Db, metadataId).Should().BeEmpty();

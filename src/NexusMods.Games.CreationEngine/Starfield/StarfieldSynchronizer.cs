@@ -4,12 +4,14 @@ using NexusMods.Abstractions.Loadouts;
 using NexusMods.Sdk.Games;
 using NexusMods.Sdk.Loadouts;
 using NexusMods.Abstractions.Loadouts.Synchronizers;
+using NexusMods.Sdk.Games;
 
 namespace NexusMods.Games.CreationEngine.Starfield;
 
 public class StarfieldSynchronizer : ACreationEngineSynchronizer
 {
     private readonly StarfieldPluginsFile _pluginsFile;
+    private readonly Starfield _game;
 
     /// <summary>
     /// Copies Afterburn keeps next to Plugins.txt: the file as it was before Afterburn first changed it, and the file as
@@ -25,6 +27,7 @@ public class StarfieldSynchronizer : ACreationEngineSynchronizer
     private StarfieldSynchronizer(IServiceProvider provider, Starfield game, StarfieldPluginsFile pluginsFile) : base(provider, game, pluginsFile)
     {
         _pluginsFile = pluginsFile;
+        _game = game;
     }
 
     private static StarfieldPluginsFile CreatePluginsFile(IServiceProvider provider, Starfield game)
@@ -36,7 +39,7 @@ public class StarfieldSynchronizer : ACreationEngineSynchronizer
             var state = StarfieldLoadOrderState.Read(locations);
             var previous = locations.ToAbsolutePath(StarfieldKnownPaths.PluginsFile).ToString() + PreviousBackupSuffix;
             return File.Exists(previous)
-                ? state with { PluginsText = StarfieldLoadOrderState.FileEncoding.GetString(File.ReadAllBytes(previous)) }
+                ? state with { PluginsText = StarfieldLoadOrderState.DecodeText(File.ReadAllBytes(previous)) }
                 : state;
         });
     }
@@ -78,13 +81,24 @@ public class StarfieldSynchronizer : ACreationEngineSynchronizer
             // version now and apply once more so Afterburn records it.
             if (_pluginsFile.TakePendingWrite() is { } text)
             {
-                var path = locations.ToAbsolutePath(StarfieldKnownPaths.PluginsFile).ToString();
-                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
-                var tmp = path + ".afterburn-tmp";
-                await File.WriteAllBytesAsync(tmp, StarfieldLoadOrderState.FileEncoding.GetBytes(text));
-                File.Move(tmp, path, overwrite: true);
-                result = await base.Synchronize(result, job);
-                _pluginsFile.TakePendingWrite();
+                try
+                {
+                    var path = locations.ToAbsolutePath(StarfieldKnownPaths.PluginsFile).ToString();
+                    Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
+                    var tmp = path + ".afterburn-tmp";
+                    await File.WriteAllBytesAsync(tmp, StarfieldLoadOrderState.FileEncoding.GetBytes(text));
+                    File.Move(tmp, path, overwrite: true);
+                    result = await base.Synchronize(result, job);
+                }
+                catch (Exception e)
+                {
+                    // The mods were applied; only the load order update failed. The next Apply tries again.
+                    Logger.LogWarning(e, "Couldn't update Starfield's Plugins.txt after applying; it will be updated on the next Apply");
+                }
+                finally
+                {
+                    _pluginsFile.TakePendingWrite();
+                }
             }
 
             return result;
@@ -93,6 +107,68 @@ public class StarfieldSynchronizer : ACreationEngineSynchronizer
         {
             _pluginsFile.SetSnapshot(null);
         }
+    }
+
+    /// <summary>
+    /// Afterburn: after the game folder is put back to how it was (switching loadouts or unmanaging), also put back
+    /// StarfieldCustom.ini, and drop plugins that are no longer installed from Plugins.txt. The next Apply sets the ini
+    /// again.
+    /// </summary>
+    public override async Task ResetToOriginalGameState(GameInstallation installation, LocatorId[] locatorIds)
+    {
+        await base.ResetToOriginalGameState(installation, locatorIds);
+        var locations = installation.Locations;
+
+        try
+        {
+            StarfieldCustomIni.Restore(locations.ToAbsolutePath(StarfieldKnownPaths.CustomIni).ToString(), Logger);
+        }
+        catch (Exception e)
+        {
+            Logger.LogWarning(e, "Couldn't put StarfieldCustom.ini back the way it was");
+        }
+
+        try
+        {
+            RemoveMissingPlugins(locations);
+        }
+        catch (Exception e)
+        {
+            Logger.LogWarning(e, "Couldn't tidy Starfield's Plugins.txt after resetting");
+        }
+    }
+
+    private void RemoveMissingPlugins(GameLocations locations)
+    {
+        var path = locations.ToAbsolutePath(StarfieldKnownPaths.PluginsFile).ToString();
+        if (!File.Exists(path)) return;
+
+        var text = StarfieldLoadOrderState.DecodeText(File.ReadAllBytes(path));
+        var newline = text.Contains("\r\n") ? "\r\n" : "\n";
+        var lines = text.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+        if (lines.Count > 0 && lines[^1].Length == 0) lines.RemoveAt(lines.Count - 1);
+
+        var kept = new List<string>(lines.Count);
+        var removed = 0;
+        foreach (var line in lines)
+        {
+            var name = line.Trim().TrimStart('*').Trim();
+            if (name.Length == 0 || name.StartsWith('#'))
+            {
+                kept.Add(line);
+                continue;
+            }
+
+            var exists = _game.PluginFolders.Any(folder => locations.ToAbsolutePath(new GamePath(folder.LocationId, folder.Path.Join(name))).FileExists);
+            if (exists) kept.Add(line);
+            else removed++;
+        }
+
+        if (removed == 0) return;
+        var tmp = path + ".afterburn-tmp";
+        File.WriteAllBytes(tmp, StarfieldLoadOrderState.FileEncoding.GetBytes(string.Join(newline, kept) + newline));
+        File.Move(tmp, path, overwrite: true);
+        Logger.LogInformation("Removed {Count} plugin(s) that are no longer installed from Starfield's Plugins.txt", removed);
     }
 
     private static void BackUpPluginsFile(GameLocations locations, StarfieldLoadOrderState state)

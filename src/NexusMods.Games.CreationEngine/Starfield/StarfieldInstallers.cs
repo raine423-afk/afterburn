@@ -58,6 +58,9 @@ public static class StarfieldInstallers
     [
         @"(^|/)sfse_\d+_\d+_\d+/src/",
         @"(^|/)sfse_(readme|whatsnew)\.txt$",
+        // A mod's own readme, changelog or licence at the top of its archive isn't a console batch file; it would
+        // only clutter the folder next to Starfield.exe.
+        @"^(read[ _-]?me|changelog|change[ _-]?log|changes|license|licence|credits|install|installation|instructions)[^/]*\.txt$",
         // A mod's copy of the game's settings files would replace the player's whole file. Afterburn adds the settings
         // mods need for loose files itself.
         @"(^|/)(starfieldcustom|starfieldprefs|starfield)\.ini$",

@@ -6,15 +6,16 @@ namespace NexusMods.Backend.Games.Locators;
 
 public record GameLocatorSettings : ISettings
 {
-    // Afterburn: on by default (it was test builds only). Only games that list an Xbox package are looked for.
-    public bool EnableXboxGamePass { get; [UsedImplicitly] set; } = true;
+    // Afterburn: on by default (it was test builds only). Only games that list an Xbox package are looked for. Saved
+    // under a new name so an "off" value saved by an older version doesn't keep it switched off.
+    public bool FindXboxGames { get; [UsedImplicitly] set; } = true;
 
     public static ISettingsBuilder Configure(ISettingsBuilder settingsBuilder)
     {
         return settingsBuilder
             .ConfigureBackend(StorageBackendOptions.Use(StorageBackends.Json))
             .ConfigureProperty(
-                x => x.EnableXboxGamePass,
+                x => x.FindXboxGames,
                 new PropertyOptions<GameLocatorSettings, bool>
                 {
                     Section = Sections.General,

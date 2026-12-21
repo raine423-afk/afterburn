@@ -17,7 +17,7 @@ public partial class LocalGameFile : IModelDefinition
     private const string Namespace = "NexusMods.Loadouts.LocalGameFile";
 
     /// <summary>
-    /// The path of the file (always in the Game location).
+    /// The path of the file.
     /// </summary>
     public static readonly GamePathParentAttribute Path = new(Namespace, nameof(Path));
 

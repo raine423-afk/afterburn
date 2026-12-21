@@ -34,6 +34,20 @@ public static class XboxGameLauncher
         var processName = gameExe.GetFileNameWithoutExtension();
         var existing = RunningIds(processName, []);
 
+        // Already running (started from the Xbox app, or an earlier Play): don't start a second copy, just wait for it.
+        if (existing.Count > 0)
+        {
+            logger.LogInformation("{Game} is already running; waiting for it to close", displayName);
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                if (RunningIds(processName, []).Count == 0) break;
+                await Task.Delay(PollInterval, cancellationToken);
+            }
+
+            logger.LogInformation("{Game} has closed", displayName);
+            return;
+        }
+
         BackgroundWorkPriority.RestoreNormal();
         logger.LogInformation("Starting {Game} through the Xbox app: {Target}", displayName, manifest.ShellTarget);
 

@@ -27,6 +27,11 @@ public static class StarfieldCustomIni
     public const string BackupSuffix = ".afterburn-original";
 
     /// <summary>
+    /// Marker Afterburn leaves next to the file when it created the file itself.
+    /// </summary>
+    public const string CreatedSuffix = ".afterburn-created";
+
+    /// <summary>
     /// Returns the file's text with the settings in place; the same string when nothing needed changing.
     /// </summary>
     public static string Merge(string? existing)
@@ -100,7 +105,12 @@ public static class StarfieldCustomIni
         if (existing is not null && ReferenceEquals(merged, existing)) return false;
 
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        if (existing is not null)
+        if (existing is null)
+        {
+            // Remember that Afterburn made this file, so a reset can remove it again.
+            File.WriteAllBytes(path + CreatedSuffix, []);
+        }
+        else
         {
             var backup = path + BackupSuffix;
             if (!File.Exists(backup)) File.Copy(path, backup);
@@ -113,6 +123,40 @@ public static class StarfieldCustomIni
         File.Move(tmp, path, overwrite: true);
         logger.LogInformation("Updated `{Path}` so Starfield loads mods' loose files", path);
         return true;
+    }
+
+    /// <summary>
+    /// Puts the file back the way it was before Afterburn changed it: the saved original copy, or no file at all when
+    /// Afterburn created it. Returns true when something changed.
+    /// </summary>
+    public static bool Restore(string path, ILogger logger)
+    {
+        var backup = path + BackupSuffix;
+        var created = path + CreatedSuffix;
+        if (File.Exists(backup))
+        {
+            if (File.Exists(path))
+            {
+                var attributes = File.GetAttributes(path);
+                if (attributes.HasFlag(FileAttributes.ReadOnly)) File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+            }
+
+            File.Copy(backup, path, overwrite: true);
+            File.Delete(backup);
+            if (File.Exists(created)) File.Delete(created);
+            logger.LogInformation("Put `{Path}` back the way it was before Afterburn", path);
+            return true;
+        }
+
+        if (File.Exists(created))
+        {
+            if (File.Exists(path)) File.Delete(path);
+            File.Delete(created);
+            logger.LogInformation("Removed `{Path}`, which Afterburn had created", path);
+            return true;
+        }
+
+        return false;
     }
 
     private static (int Start, int End) FindSection(List<string> lines)

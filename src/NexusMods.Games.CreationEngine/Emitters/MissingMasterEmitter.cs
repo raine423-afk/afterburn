@@ -29,13 +29,14 @@ public class MissingMasterEmitter : ILoadoutDiagnosticEmitter
         
         // Afterburn: every folder the game loads plugins from.
         var folders = _game.PluginFolders;
+        // Afterburn: plugins already on disk count too (a Creation the game downloaded isn't in the loadout yet).
         var plugins = syncTree.Where(node =>
-            node.Value.HaveLoadout &&
+            (node.Value.HaveLoadout || node.Value.HaveDisk) &&
             KnownCEExtensions.Plugins.Contains(node.Key.Extension) &&
             folders.Contains(node.Key.Parent));
         
         // Index the plugins in the loadout
-        Dictionary<string, LoadoutItemGroup.ReadOnly> pluginsInLoadout = new();
+        Dictionary<string, LoadoutItemGroup.ReadOnly> pluginsInLoadout = new(StringComparer.OrdinalIgnoreCase);
         foreach (var item in LoadoutItem.FindByLoadout(loadout.Db, loadout).OfTypeLoadoutItemWithTargetPath())
         {
             var path = (GamePath)item.TargetPath;
@@ -48,16 +49,31 @@ public class MissingMasterEmitter : ILoadoutDiagnosticEmitter
         Dictionary<ModKey, (SyncNode Node, IMod Header)> pluginHeaders = new();
         foreach (var (key, node) in plugins)
         {
-            IMod? header;
+            IMod? header = null;
             try
             {
-                header = await _game.ParsePlugin(node.Loadout.Hash, key.Path.FileName);
+                if (node.HaveLoadout)
+                    header = await _game.ParsePlugin(node.Loadout.Hash, key.Path.FileName);
             }
             catch (Exception)
             {
-                // Afterburn: an unreadable plugin must not stop the health check.
-                continue;
+                // Not in Afterburn's file store; read it from disk below.
             }
+
+            if (header is null && node.HaveDisk)
+            {
+                try
+                {
+                    // Afterburn: a plugin that's only on disk (or not in the file store) is read from the game folder.
+                    header = await _game.ParsePlugin(node.Disk.Hash, key.Path.FileName);
+                }
+                catch (Exception)
+                {
+                    header = ReadFromDisk(loadout, key);
+                }
+            }
+
+            // Afterburn: an unreadable plugin must not stop the health check.
 
             if (header == null)
                 continue;
@@ -107,5 +123,25 @@ public class MissingMasterEmitter : ILoadoutDiagnosticEmitter
             }
         }
 
+    }
+
+    /// <summary>
+    /// Afterburn: reads a plugin's header straight from the game folder (for plugins that aren't in Afterburn's file
+    /// store, such as Creations the game downloaded). Null when it can't be read.
+    /// </summary>
+    private IMod? ReadFromDisk(Loadout.ReadOnly loadout, GamePath path)
+    {
+        if (_game is not Starfield.Starfield) return null;
+        try
+        {
+            var file = loadout.InstallationInstance.Locations.ToAbsolutePath(path);
+            if (!file.FileExists) return null;
+            using var stream = File.OpenRead(file.ToString());
+            return Starfield.Starfield.ParsePluginHeader(stream, ModKey.FromFileName(path.FileName.ToString()));
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 }

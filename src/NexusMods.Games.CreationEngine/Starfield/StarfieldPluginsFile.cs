@@ -110,7 +110,10 @@ public class StarfieldPluginsFile : IIntrinsicFile
         {
             foreach (var (path, node) in syncTree)
             {
-                if (path.Parent != folder || !node.HaveLoadout || !KnownCEExtensions.PluginFiles.Contains(path.Extension)) continue;
+                if (path.Parent != folder || !KnownCEExtensions.PluginFiles.Contains(path.Extension)) continue;
+                // Listed when it will be on disk after this Apply: from the loadout, or already on disk and kept (a
+                // Creation the game downloaded since the last Apply is picked up by this Apply, not deleted).
+                if (!WillBeOnDisk(node)) continue;
 
                 var name = path.FileName.ToString();
                 IMod? header = null;
@@ -154,6 +157,13 @@ public class StarfieldPluginsFile : IIntrinsicFile
 
         return result;
     }
+
+    /// <summary>
+    /// True when the file will be on disk after this Apply: it comes from the loadout, or it's already on disk and is
+    /// kept. Public for tests.
+    /// </summary>
+    public static bool WillBeOnDisk(SyncNode node)
+        => node.HaveLoadout || (node.HaveDisk && !node.Actions.HasFlag(Actions.DeleteFromDisk));
 
     private static Hash PickHash(SyncNode node)
     {
