@@ -260,7 +260,19 @@ public class ApplyControlViewModel : AViewModel<IApplyControlViewModel>, IApplyC
                 await _syncService.Synchronize(_loadoutId);
             });
             
-            _notificationService.ShowToast(Language.ToastNotification_Applied__0__successfully, ToastNotificationVariant.Success);
+            // Afterburn: for Cyberpunk, REDmod mods only load when the game is started with "-modded", which Afterburn's
+            // Play button adds. Starting the game from Steam, GOG or Epic leaves them off, so say so right here.
+            if (loadout.Game.GameId == CyberpunkGameId)
+            {
+                _notificationService.ShowToast(
+                    "Mods applied. Start Cyberpunk with Afterburn's Play button so every mod loads. Starting it from Steam, GOG or Epic skips REDmod mods (unless you add -modded to the game's launch options).",
+                    ToastNotificationVariant.Success,
+                    TimeSpan.FromSeconds(15));
+            }
+            else
+            {
+                _notificationService.ShowToast(Language.ToastNotification_Applied__0__successfully, ToastNotificationVariant.Success);
+            }
         }
         // Afterburn: also match when the error arrives wrapped (it used to fall through to a crash popup).
         catch (Exception e) when (e is ExecutableInUseException
@@ -281,6 +293,8 @@ public class ApplyControlViewModel : AViewModel<IApplyControlViewModel>, IApplyC
             await MessageBoxOkViewModel.ShowApplyFailedError(_serviceProvider, e, loadout.Installation.Name);
         }
     }
+
+    private static readonly GameId CyberpunkGameId = GameId.From("RedEngine.Cyberpunk2077");
 
     internal static ToolFailedException? FindToolFailure(Exception? e)
     {

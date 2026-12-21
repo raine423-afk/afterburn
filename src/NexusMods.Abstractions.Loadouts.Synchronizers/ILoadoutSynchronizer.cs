@@ -117,6 +117,12 @@ public interface ILoadoutSynchronizer
     Task ResetToOriginalGameState(GameInstallation installation, LocatorId[] locatorIds);
 
     /// <summary>
+    /// Afterburn: called when the game stops being managed and its folder has been put back (not when switching
+    /// loadouts). Games use it to undo settings Afterburn changed to make mods load.
+    /// </summary>
+    Task AfterUnmanage(GameInstallation installation) => Task.CompletedTask;
+
+    /// <summary>
     /// Returns true if the path should be ignored by the synchronizer when backing up or restoring files. This does not mean
     /// that files on the given path will not be managed or moddable, just that the default files on that path are not backed
     /// up. This method is ignored when the global configuration is set to always back up all game files.

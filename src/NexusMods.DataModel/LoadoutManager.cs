@@ -312,6 +312,17 @@ internal partial class LoadoutManager : ILoadoutManager
             var metadata = _gameRegistry.ForceGetMetadata(installation);
 
             if (GetCurrentlyActiveLoadout(installation).HasValue && cleanGameFolder) await DeactivateCurrentLoadout(installation, cancellationToken: cancellationToken);
+            if (cleanGameFolder)
+            {
+                try
+                {
+                    await installation.GetGame().Synchronizer.AfterUnmanage(installation);
+                }
+                catch (Exception e)
+                {
+                    _logger.LogWarning(e, "Couldn't undo {Game}'s settings changes while unmanaging", installation.Game.DisplayName);
+                }
+            }
             await ctx.YieldAsync();
 
             {
@@ -348,6 +359,12 @@ internal partial class LoadoutManager : ILoadoutManager
             foreach (var entry in DiskStateEntry.FindByGame(metadata.Db, metadata))
             {
                 tx.Delete(entry, recursive: false);
+            }
+
+            // Afterburn: forget the recorded game files too, so managing the game again records them afresh
+            foreach (var localFile in LocalGameFile.FindByGame(metadata.Db, metadata))
+            {
+                tx.Delete(localFile, recursive: false);
             }
 
             if (metadata.Contains(GameInstallMetadata.LastSyncedLoadoutId))

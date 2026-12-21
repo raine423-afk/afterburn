@@ -12,7 +12,7 @@
 
 ## What's different from the Nexus Mods app
 
-- **Cyberpunk 2077 only:** support for all other games was removed to keep Afterburn focused.
+- **Cyberpunk 2077 and Starfield:** support for the other games was removed to keep Afterburn focused. Starfield works with the Steam and Xbox / Game Pass versions.
 - **Cyberpunk 2077 patch 2.5 support:** the game version is detected correctly again. The Steam indexer can hash files from your local install instead of downloading them.
 - **Rate Meter:** the bottom bar shows how many Nexus Mods API requests you have left this hour and today, when they reset, and when you've been rate limited.
 - **Temporary Unpack Location setting:** unpack mods on any drive, not only the system drive.
@@ -78,6 +78,19 @@ This removes the collection's entry. The mod files it downloaded are still in yo
 4. Go to **Storage** and click **Clean up unused files**. Afterburn shows how much space was freed.
 
 If a mod is still used by another collection or loadout, Afterburn tells you before deleting it.
+
+## Modding Starfield
+
+Afterburn finds Starfield on Steam and on Xbox / Game Pass (the game must be installed in an Xbox games folder such as `C:\XboxGames`, not in the protected WindowsApps folder). When you press **Apply**, Afterburn:
+
+- adds your mods to Starfield's load order (`Plugins.txt`) without switching off anything you turned off in the game, including Creations, and keeps a backup of the file;
+- adds the two settings Starfield needs to load loose mod files (`bInvalidateOlderFiles=1` and `sResourceDataDirsFinal=` under `[Archive]` in `Documents\My Games\Starfield\StarfieldCustom.ini`), keeping everything else in that file and backing it up first.
+
+Press **Play** in Afterburn to start the game: on Steam it uses the Starfield Script Extender if you installed it; on Xbox / Game Pass it starts the game through the Xbox app.
+
+**Xbox / Game Pass limits:** mods that need the Starfield Script Extender (SFSE) or Address Library don't work on the Xbox / Game Pass version; that's a limit of SFSE itself. Plugin, archive, loose-file and ASI mods work. Don't use **Verify and Repair** in the Xbox app while modded: it puts changed game files back.
+
+Afterburn's health checks warn you when old `sTestFile` settings make Starfield ignore your load order, when a folder in `Documents\My Games\Starfield\Data` hides your mods' files, when a mod needs SFSE on Xbox, and when a mod's archive won't be loaded.
 
 ## Status
 

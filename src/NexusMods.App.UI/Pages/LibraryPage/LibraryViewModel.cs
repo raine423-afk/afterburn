@@ -873,6 +873,16 @@ After asking design, we're choosing to simply open the mod page for now.
         var targetCollection = LoadoutItem.Load(db, targetLoadoutGroup);
     }
 
+    /// <summary>
+    /// Afterburn: whether a library item shows in this game's library. Nexus Mods downloads belong to their mod page's
+    /// game (the same rule the library list uses); files added from disk show for every game.
+    /// </summary>
+    private bool BelongsToThisGame(LibraryItem.ReadOnly item)
+    {
+        if (!item.TryGetAsNexusModsLibraryItem(out var nexusItem)) return true;
+        return nexusItem.ModPageMetadata.Uid.GameId == _loadout.InstallationInstance.Game.NexusModsGameId;
+    }
+
     private LibraryItemId[] GetSelectedIds()
     {
         var ids = Adapter.SelectedModels
@@ -908,6 +918,8 @@ After asking design, we're choosing to simply open the mod page for now.
         foreach (var item in LibraryItem.All(db))
         {
             if (!item.IsValid()) continue;
+            // Afterburn: only this game's mods (the library holds every game's downloads).
+            if (!BelongsToThisGame(item)) continue;
             var alreadyInstalled = LibraryLinkedLoadoutItem.FindByLibraryItem(db, item)
                 .Any(linked => linked.AsLoadoutItemGroup().AsLoadoutItem().LoadoutId == _loadout.LoadoutId);
             if (!alreadyInstalled) toInstall.Add(item);

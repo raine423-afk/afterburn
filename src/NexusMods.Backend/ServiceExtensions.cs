@@ -39,7 +39,7 @@ public static class ServiceExtensions
                 serviceCollection.AddSingleton<IGameLocator, GOGLocator>();
                 serviceCollection.AddSingleton<IGameLocator, EGSLocator>();
 
-                if (settings?.EnableXboxGamePass ?? false)
+                if (settings?.FindXboxGames ?? true)
                     serviceCollection.AddSingleton<IGameLocator, XboxLocator>();
             },
             onLinux: () =>

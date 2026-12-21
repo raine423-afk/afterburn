@@ -24,6 +24,7 @@ public class Cyberpunk2077DiagnosticTests(ITestOutputHelper outputHelper) : ACyb
         {
             "Virtual Atelier" => "\n\nprotected cb func RegisterMyStore(event: ref<VirtualShopRegistration>) -> Bool {\n\n",
             "Codeware" => "extends ScriptableService {\n\n",
+            "Native Settings UI" => "local nativeSettings = GetMod(\"nativeSettings\")\n",
             _ => "NO DATA",
         };
 

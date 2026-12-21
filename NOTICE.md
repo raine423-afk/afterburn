@@ -24,9 +24,17 @@ All changes made 2026-11-09 unless noted.
 - Project, feedback and update-check links now point to the Afterburn repository instead of Nexus Mods (`ConstantLinks.cs`, `UpdateChecker.cs`, `DevelopmentBuildBannerViewModel.cs`, `WelcomeOverlayView.axaml`).
 
 ### Cyberpunk 2077 only
-- Removed support for all games except Cyberpunk 2077: Stardew Valley, Baldur's Gate 3, Creation Engine games (Skyrim, Fallout and others) and Mount & Blade II: Bannerlord. Deleted their projects (`src/NexusMods.Games.StardewValley`, `.StardewValley.SMAPI`, `.Larian`, `.CreationEngine`, `.MountAndBlade2Bannerlord`) and their tests, removed them from `NexusMods.App.sln` and `NexusMods.App.csproj`, and registered only Cyberpunk 2077 in `src/NexusMods.App/Services.cs`.
+- Removed support for all games except Cyberpunk 2077 (Starfield was added back later, see below): Stardew Valley, Baldur's Gate 3, Creation Engine games (Skyrim, Fallout and others) and Mount & Blade II: Bannerlord. Deleted their projects (`src/NexusMods.Games.StardewValley`, `.StardewValley.SMAPI`, `.Larian`, `.CreationEngine`, `.MountAndBlade2Bannerlord`) and their tests, removed them from `NexusMods.App.sln` and `NexusMods.App.csproj`, and registered only Cyberpunk 2077 in `src/NexusMods.App/Services.cs`.
 - Removed the SMAPI submodule (`extern/SMAPI`). Afterburn no longer includes SMAPI code.
 - Switched the legacy-database tests (`ALegacyDatabaseTest.cs`, `AArchivedDatabaseTest.cs`) from Stardew Valley to Cyberpunk 2077.
+
+### Starfield support
+- Brought back the Creation Engine project (`src/NexusMods.Games.CreationEngine`) without Skyrim SE and Fallout 4 (their folders, images and Mutagen packages are not included), and added Starfield (`Starfield/`, `Xbox/`), using the `Mutagen.Bethesda.Starfield` package.
+- `ICreationEngineGame` gained plugin folders and built-in plugins; `ACreationEngineSynchronizer` accepts a game's own plugins.txt writer and ignore list; `MissingMasterEmitter` checks every plugin folder, knows the game's own plugins, survives unreadable plugins and points at the mod instead of the file.
+- `StopPatternInstaller`: fixed the archive pattern (it built `\..ba2$`, which never matched), engine files now mark wrapper folders, added targets outside the game folder and skip patterns, and the plan is testable on its own (`Plan`).
+- New tests in `tests/Games/NexusMods.Games.CreationEngine.Tests`, including real Starfield plugins from LOOT's testing-plugins (MIT license).
+- Xbox / Game Pass game detection is on by default and listed under General settings (`GameLocatorSettings.cs`, `ServiceExtensions.cs`).
+- The Starfield tile and icon (`Resources/Starfield/`) are original drawings made for Afterburn; they don't use Bethesda artwork.
 
 ### Afterburn visual identity
 - New colour scheme: blue-violet "Midnight" neutrals replace the grey (zinc) palette, and neon cyan replaces orange as the primary colour (`PrimitiveColors.axaml`, `BrandColors.axaml`). The app gradient is now cyan to magenta (`ElementGradients.axaml`), and the last hard-coded orange in `ApplyControlStyles.axaml` now uses the theme colour.
