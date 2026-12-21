@@ -261,7 +261,10 @@ public class StopPatternInstaller(IServiceProvider serviceProvider) : ALibraryAr
             var relToRoot = file.RelativeTo(rootPrefix);
             var rel = StripLeadingData(relToRoot);
             GamePath targetBase;
-            if (_engineFiles.IsMatch(rel.ToString()))
+            if (rootPrefix == _dataPrefix || relToRoot.InFolder(_dataPrefix))
+                // Afterburn: a file the mod puts inside its own Data folder always goes to Data.
+                targetBase = DataPath;
+            else if (_engineFiles.IsMatch(rel.ToString()))
                 targetBase = EnginePath;
             else if (rootIsGameFolder && !relToRoot.InFolder(_dataPrefix) && !StopMatched(relToRoot))
                 // Afterburn: inside a folder named after the game ("Starfield/", "root/"), anything that isn't a Data

@@ -81,10 +81,24 @@ public class StarfieldInstallerTests
     [Fact]
     public void FilesForTheDocumentsFolder()
     {
-        Install("Documents/My Games/Starfield/StarfieldCustom.ini", "Data/Mod.esm")
-            .Should().Equal("Preferences:StarfieldCustom.ini", "Game:Data/Mod.esm");
+        Install("Documents/My Games/Starfield/Data/Textures/x.dds", "Data/Mod.esm")
+            .Should().Equal("Preferences:Data/Textures/x.dds", "Game:Data/Mod.esm");
         Install("MyGamesStarfield/Data/Textures/x.dds")
             .Should().Equal("Preferences:Data/Textures/x.dds");
+    }
+
+    [Fact]
+    public void ModsCopiesOfTheGamesSettingsFilesAreNotInstalled()
+    {
+        // They would replace the player's whole file; Afterburn adds the loose-file settings itself.
+        Install("Documents/My Games/Starfield/StarfieldCustom.ini", "Cleanfield/StarfieldPrefs.ini", "Data/Mod.esm")
+            .Should().Equal("(skipped)", "(skipped)", "Game:Data/Mod.esm");
+    }
+
+    [Fact]
+    public void GraphicsPresetGoesNextToTheExe()
+    {
+        Install("Ultra.ini").Should().Equal("Game:Ultra.ini");
     }
 
     [Fact]
@@ -96,9 +110,17 @@ public class StarfieldInstallerTests
     }
 
     [Fact]
-    public void ConsoleBatchFileGoesToData()
+    public void ConsoleBatchFileGoesNextToTheExe()
     {
-        // Nothing to go by, so it lands in Data, like the original app did.
-        Install("ships.txt").Should().Equal("Game:Data/ships.txt");
+        // The game's "bat" console command reads files next to Starfield.exe.
+        Install("ships.txt").Should().Equal("Game:ships.txt");
+        Install("Data/readme.txt", "Data/Mod.esm").Should().Equal("Game:Data/readme.txt", "Game:Data/Mod.esm");
+    }
+
+    [Fact]
+    public void CapitalLettersDontMatter()
+    {
+        Install("STARFIELD/DATA/MOD.ESM", "STARFIELD/DXGI.DLL").Should().Equal("Game:Data/MOD.ESM", "Game:DXGI.DLL");
+        Install("MyMod/SFSE/PLUGINS/x.DLL").Should().Equal("Game:Data/SFSE/PLUGINS/x.DLL");
     }
 }

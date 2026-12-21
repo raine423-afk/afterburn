@@ -44,27 +44,55 @@ public class StarfieldPluginsFile : IIntrinsicFile
 
     public GamePath Path => StarfieldKnownPaths.PluginsFile;
 
+    private string? _pendingWrite;
+
     /// <summary>
     /// Set just before Apply with what is on disk, because Afterburn empties the file before calling <see cref="Write"/>.
+    /// Cleared again after Apply, so an old copy is never reused.
     /// </summary>
-    public void SetSnapshot(StarfieldLoadOrderState state) => _snapshot = state;
+    public void SetSnapshot(StarfieldLoadOrderState? state) => _snapshot = state;
 
     public async Task Write(Stream stream, Loadout.ReadOnly loadout, Dictionary<GamePath, SyncNode> syncTree)
     {
+        _locations = loadout.InstallationInstance.Locations;
         var state = _snapshot ?? _fallbackState(loadout.InstallationInstance.Locations);
-        _snapshot = null;
-
-        var plugins = await CollectPlugins(syncTree);
-        var text = BuildText(state, plugins, _logger);
+        var text = await BuildFor(state, syncTree);
         var bytes = StarfieldLoadOrderState.FileEncoding.GetBytes(text);
         await stream.WriteAsync(bytes);
         await stream.FlushAsync();
     }
 
-    public Task Ingest(Stream stream, Loadout.ReadOnly loadout, Dictionary<GamePath, SyncNode> syncTree, ITransaction tx)
+    /// <summary>
+    /// Afterburn calls this instead of <see cref="Write"/> when the file on disk changed since its last Apply, which
+    /// happens every time Starfield starts (the game rewrites the file). The merged version is worked out here and
+    /// written afterwards by <see cref="StarfieldSynchronizer"/>, so new mods are switched on in the same Apply.
+    /// </summary>
+    public async Task Ingest(Stream stream, Loadout.ReadOnly loadout, Dictionary<GamePath, SyncNode> syncTree, ITransaction tx)
     {
-        // The current file is read from disk before every Apply and merged, so nothing needs storing here.
-        return Task.CompletedTask;
+        using var ms = new MemoryStream();
+        await stream.CopyToAsync(ms);
+        var onDisk = StarfieldLoadOrderState.DecodeText(ms.ToArray());
+
+        _locations = loadout.InstallationInstance.Locations;
+        var state = (_snapshot ?? _fallbackState(loadout.InstallationInstance.Locations)) with { PluginsText = onDisk };
+        var text = await BuildFor(state, syncTree);
+        _pendingWrite = text == onDisk ? null : text;
+    }
+
+    /// <summary>
+    /// The merged text worked out in <see cref="Ingest"/> that still has to be written, if any.
+    /// </summary>
+    public string? TakePendingWrite()
+    {
+        var text = _pendingWrite;
+        _pendingWrite = null;
+        return text;
+    }
+
+    private async Task<string> BuildFor(StarfieldLoadOrderState state, Dictionary<GamePath, SyncNode> syncTree)
+    {
+        var plugins = await CollectPlugins(syncTree, _locations);
+        return BuildText(state, plugins, _logger);
     }
 
     /// <summary>
@@ -72,7 +100,9 @@ public class StarfieldPluginsFile : IIntrinsicFile
     /// </summary>
     public sealed record PluginInfo(string FileName, IMod? Header, bool InInstallData);
 
-    private async Task<Dictionary<string, PluginInfo>> CollectPlugins(Dictionary<GamePath, SyncNode> syncTree)
+    private GameLocations? _locations;
+
+    private async Task<Dictionary<string, PluginInfo>> CollectPlugins(Dictionary<GamePath, SyncNode> syncTree, GameLocations? locations)
     {
         var result = new Dictionary<string, PluginInfo>(StringComparer.OrdinalIgnoreCase);
         // The install's Data folder first, then My Games\Data, whose copy wins when both exist.
@@ -84,13 +114,37 @@ public class StarfieldPluginsFile : IIntrinsicFile
 
                 var name = path.FileName.ToString();
                 IMod? header = null;
+                // The game's own plugins are never listed, so there's no need to read them (Starfield.esm is huge).
+                if (Starfield.IsImplicitPlugin(name))
+                {
+                    result[name] = new PluginInfo(name, null, folder == KnownPaths.Data);
+                    continue;
+                }
+
                 try
                 {
                     header = await _game.ParsePlugin(PickHash(node), path.FileName);
                 }
-                catch (Exception e)
+                catch (Exception)
                 {
-                    _logger.LogWarning(e, "Couldn't read the plugin `{Path}`; it is listed without checking its masters", path);
+                    // Not in Afterburn's file store (e.g. a Creation the game installed); read it from disk below.
+                }
+
+                if (header is null && locations is not null)
+                {
+                    try
+                    {
+                        var file = locations.Value.ToAbsolutePath(path);
+                        if (file.FileExists)
+                        {
+                            await using var stream = File.OpenRead(file.ToString());
+                            header = Starfield.ParsePluginHeader(stream, ModKey.FromFileName(name));
+                        }
+                    }
+                    catch (Exception e)
+                    {
+                        _logger.LogWarning(e, "Couldn't read the plugin `{Path}`; it is listed without checking its masters", path);
+                    }
                 }
 
                 var inInstall = folder == KnownPaths.Data || (result.TryGetValue(name, out var previous) && previous.InInstallData);

@@ -100,7 +100,7 @@ public class StarfieldHealthEmitter : ILoadoutDiagnosticEmitter
         return $"there is no plugin called {plugin}.esm installed for it to load with.";
     }
 
-    private static bool IsScriptExtenderFile(GamePath path)
+    public static bool IsScriptExtenderFile(GamePath path)
     {
         if (path == StarfieldKnownPaths.SFSELoader) return true;
         if (path.LocationId == LocationId.Game && path.Parent == new GamePath(LocationId.Game, "") &&

@@ -33,9 +33,29 @@ public sealed record StarfieldLoadOrderState(string? PluginsText, IReadOnlySet<s
         string? pluginsText = null;
         var pluginsPath = locations.ToAbsolutePath(StarfieldKnownPaths.PluginsFile);
         if (pluginsPath.FileExists)
-            pluginsText = FileEncoding.GetString(File.ReadAllBytes(pluginsPath.ToString()));
+            pluginsText = DecodeText(File.ReadAllBytes(pluginsPath.ToString()));
 
         return new StarfieldLoadOrderState(pluginsText, ReadCcc(locations), ReadTestFiles(locations));
+    }
+
+    private static readonly System.Text.Encoding StrictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    /// <summary>
+    /// Plugins.txt is normally Windows-1252, but Vortex writes UTF-8. Text that is valid UTF-8 is read as UTF-8 (plain
+    /// English names read the same either way); anything else as Windows-1252. A byte order mark is dropped.
+    /// </summary>
+    public static string DecodeText(byte[] bytes)
+    {
+        var span = bytes.AsSpan();
+        if (span.StartsWith(new byte[] { 0xEF, 0xBB, 0xBF })) span = span[3..];
+        try
+        {
+            return StrictUtf8.GetString(span);
+        }
+        catch (DecoderFallbackException)
+        {
+            return FileEncoding.GetString(span);
+        }
     }
 
     /// <summary>
@@ -48,7 +68,7 @@ public sealed record StarfieldLoadOrderState(string? PluginsText, IReadOnlySet<s
         {
             var path = locations.ToAbsolutePath(gamePath);
             if (!path.FileExists) continue;
-            foreach (var line in FileEncoding.GetString(File.ReadAllBytes(path.ToString())).Split('\n'))
+            foreach (var line in DecodeText(File.ReadAllBytes(path.ToString())).Split('\n'))
             {
                 var name = line.Trim();
                 if (name.Length > 0 && !name.StartsWith('#')) result.Add(name);

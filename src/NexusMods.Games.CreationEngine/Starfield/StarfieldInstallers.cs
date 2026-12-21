@@ -35,6 +35,10 @@ public static class StarfieldInstallers
         @"^plugins/[^/]+\.(asi|ini)$",
         @"^(streamline|reshade-shaders)/",
         @"^(dxvk\.conf|reshade\.ini|bink2w64\.ini|global\.ini)$",
+        // Graphics presets (e.g. "Performance Optimizations" ships Ultra.ini) live next to Starfield.exe
+        @"^(low|medium|high|ultra)\.ini$",
+        // Console batch files at the mod's top: the game's "bat" command looks next to Starfield.exe (as in Vortex)
+        @"^[^/]+\.txt$",
     ];
 
     /// <summary>
@@ -47,12 +51,16 @@ public static class StarfieldInstallers
     ];
 
     /// <summary>
-    /// The script extender's source code and readmes aren't needed in the game.
+    /// The script extender's source code and readmes aren't needed in the game, and the game's own settings files must
+    /// not be replaced.
     /// </summary>
     public static readonly string[] SkipPatterns =
     [
         @"(^|/)sfse_\d+_\d+_\d+/src/",
         @"(^|/)sfse_(readme|whatsnew)\.txt$",
+        // A mod's copy of the game's settings files would replace the player's whole file. Afterburn adds the settings
+        // mods need for loose files itself.
+        @"(^|/)(starfieldcustom|starfieldprefs|starfield)\.ini$",
     ];
 
     public static StopPatternInstaller CreateStopPatternInstaller(IServiceProvider provider)

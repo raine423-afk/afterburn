@@ -30,3 +30,28 @@ public class StarfieldHealthTests
         StarfieldHealthEmitter.ArchiveProblem(name, Plugins).Should().Contain(reasonContains);
     }
 }
+
+public class StarfieldPathRuleTests
+{
+    private static NexusMods.Sdk.Games.GamePath G(string path) => new(NexusMods.Sdk.Games.LocationId.Game, path);
+
+    [Theory]
+    [InlineData("sfse_loader.exe", true)]
+    [InlineData("sfse_1_16_244.dll", true)]
+    [InlineData("Data/SFSE/Plugins/MyPlugin.dll", true)]
+    [InlineData("Data/sfse/plugins/MyPlugin.DLL", true)]
+    [InlineData("Data/SFSE/Plugins/versionlib-1-16-244-0.bin", false)]
+    [InlineData("Data/MyMod.esm", false)]
+    [InlineData("dxgi.dll", false)]
+    public void FindsScriptExtenderFiles(string path, bool expected)
+    {
+        NexusMods.Games.CreationEngine.Starfield.StarfieldHealthEmitter.IsScriptExtenderFile(G(path)).Should().Be(expected);
+    }
+
+    [Fact]
+    public void LoadOrderFilePathIgnoresCase()
+    {
+        var lower = new NexusMods.Sdk.Games.GamePath(NexusMods.Sdk.Games.LocationId.AppData, "plugins.txt");
+        (lower == NexusMods.Games.CreationEngine.Starfield.StarfieldKnownPaths.PluginsFile).Should().BeTrue();
+    }
+}

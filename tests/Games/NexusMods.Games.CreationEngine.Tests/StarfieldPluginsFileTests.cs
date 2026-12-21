@@ -164,3 +164,37 @@ public class StarfieldPluginsFileTests
         StarfieldLoadOrderState.ParseTestFiles(ini).Should().Equal((3, "Real.esm"), (4, ""));
     }
 }
+
+public class StarfieldLoadOrderTextTests
+{
+    [Fact]
+    public void ReadsWindows1252Text()
+    {
+        var bytes = new byte[] { (byte)'*', (byte)'C', (byte)'a', (byte)'f', 0xE9, (byte)'.', (byte)'e', (byte)'s', (byte)'m' };
+        StarfieldLoadOrderState.DecodeText(bytes).Should().Be("*Café.esm");
+    }
+
+    [Fact]
+    public void ReadsVortexUtf8TextAndDropsTheBom()
+    {
+        byte[] bytes = [0xEF, 0xBB, 0xBF, .. System.Text.Encoding.UTF8.GetBytes("*Café.esm\n")];
+        StarfieldLoadOrderState.DecodeText(bytes).Should().Be("*Café.esm\n");
+    }
+
+    [Fact]
+    public void GameRewrittenFileGetsTheNewModSwitchedOn()
+    {
+        // What Starfield writes at launch: its own two-line header, lowercase names, a mod switched off in the game.
+        var gameWrote = "# This file is used by Starfield to keep track of your downloaded content.\r\n# Please do not modify this file.\r\n*mymod.esm\r\nsomecreation.esm\r\n";
+        var plugins = new Dictionary<string, StarfieldPluginsFile.PluginInfo>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["MyMod.esm"] = new("MyMod.esm", null, true),
+            ["SomeCreation.esm"] = new("SomeCreation.esm", null, true),
+            ["BrandNew.esm"] = new("BrandNew.esm", null, true),
+        };
+        var state = new StarfieldLoadOrderState(gameWrote, new HashSet<string>(StringComparer.OrdinalIgnoreCase), []);
+        StarfieldPluginsFile.BuildText(state, plugins, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance)
+            .Split("\r\n", StringSplitOptions.RemoveEmptyEntries).Skip(2)
+            .Should().Equal("*MyMod.esm", "SomeCreation.esm", "*BrandNew.esm");
+    }
+}

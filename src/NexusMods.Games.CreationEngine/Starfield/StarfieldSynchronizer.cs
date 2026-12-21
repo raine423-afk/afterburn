@@ -44,6 +44,7 @@ public class StarfieldSynchronizer : ACreationEngineSynchronizer
     public override async Task<Loadout.ReadOnly> Synchronize(Loadout.ReadOnly loadout, SynchronizeLoadoutJob? job = null)
     {
         var locations = loadout.InstallationInstance.Locations;
+        _pluginsFile.TakePendingWrite();
 
         // Read the load order from disk now: Afterburn empties Plugins.txt before writing the merged version.
         try
@@ -69,7 +70,29 @@ public class StarfieldSynchronizer : ACreationEngineSynchronizer
             Logger.LogWarning(e, "Couldn't update StarfieldCustom.ini; mods' loose files may not load");
         }
 
-        return await base.Synchronize(loadout, job);
+        try
+        {
+            var result = await base.Synchronize(loadout, job);
+
+            // When the game had rewritten Plugins.txt since the last Apply, Afterburn only read it; write the merged
+            // version now and apply once more so Afterburn records it.
+            if (_pluginsFile.TakePendingWrite() is { } text)
+            {
+                var path = locations.ToAbsolutePath(StarfieldKnownPaths.PluginsFile).ToString();
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
+                var tmp = path + ".afterburn-tmp";
+                await File.WriteAllBytesAsync(tmp, StarfieldLoadOrderState.FileEncoding.GetBytes(text));
+                File.Move(tmp, path, overwrite: true);
+                result = await base.Synchronize(result, job);
+                _pluginsFile.TakePendingWrite();
+            }
+
+            return result;
+        }
+        finally
+        {
+            _pluginsFile.SetSnapshot(null);
+        }
     }
 
     private static void BackUpPluginsFile(GameLocations locations, StarfieldLoadOrderState state)

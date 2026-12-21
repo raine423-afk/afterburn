@@ -32,7 +32,7 @@ public static class XboxGameLauncher
         }
 
         var processName = gameExe.GetFileNameWithoutExtension();
-        var existing = Process.GetProcessesByName(processName).Select(p => p.Id).ToHashSet();
+        var existing = RunningIds(processName, []);
 
         BackgroundWorkPriority.RestoreNormal();
         logger.LogInformation("Starting {Game} through the Xbox app: {Target}", displayName, manifest.ShellTarget);
@@ -54,11 +54,28 @@ public static class XboxGameLauncher
         logger.LogInformation("{Game} is running; waiting for it to close", displayName);
         while (!cancellationToken.IsCancellationRequested)
         {
-            if (!Process.GetProcessesByName(processName).Any(p => !existing.Contains(p.Id))) break;
+            if (RunningIds(processName, existing).Count == 0) break;
             await Task.Delay(PollInterval, cancellationToken);
         }
 
         logger.LogInformation("{Game} has closed", displayName);
+    }
+
+    /// <summary>
+    /// Ids of running processes with this name, leaving out <paramref name="ignore"/>; the handles are released.
+    /// </summary>
+    private static HashSet<int> RunningIds(string processName, HashSet<int> ignore)
+    {
+        var result = new HashSet<int>();
+        foreach (var process in Process.GetProcessesByName(processName))
+        {
+            using (process)
+            {
+                if (!ignore.Contains(process.Id)) result.Add(process.Id);
+            }
+        }
+
+        return result;
     }
 
     private static async Task<bool> WaitForStart(string processName, HashSet<int> existing, CancellationToken cancellationToken)
@@ -66,7 +83,7 @@ public static class XboxGameLauncher
         var deadline = DateTime.UtcNow + StartTimeout;
         while (DateTime.UtcNow < deadline)
         {
-            if (Process.GetProcessesByName(processName).Any(p => !existing.Contains(p.Id))) return true;
+            if (RunningIds(processName, existing).Count > 0) return true;
             await Task.Delay(PollInterval, cancellationToken);
         }
 
