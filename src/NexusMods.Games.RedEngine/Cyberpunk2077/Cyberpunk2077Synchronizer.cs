@@ -36,9 +36,11 @@ public class Cyberpunk2077Synchronizer : ALoadoutSynchronizer
     
     
     private readonly RedModDeployTool _redModTool;
+    private readonly IServiceProvider _provider;
     
     protected internal Cyberpunk2077Synchronizer(IServiceProvider provider) : base(provider)
     {
+        _provider = provider;
         var settingsManager = provider.GetRequiredService<ISettingsManager>();
 
         _settings = settingsManager.Get<Cyberpunk2077Settings>();
@@ -59,6 +61,7 @@ public class Cyberpunk2077Synchronizer : ALoadoutSynchronizer
         if (!MissingRedModEmitter.HasRedModToolInstalled(loadout, out _))
         {
             Logger.LogWarning("RedMod tool isn't installed but the loadout contains `{Count}` red mods", numRedModDirs);
+            WarnRedModMissing(numRedModDirs);
             return loadout;
         }
 
@@ -84,6 +87,36 @@ public class Cyberpunk2077Synchronizer : ALoadoutSynchronizer
     }
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<NexusMods.MnemonicDB.Abstractions.EntityId, string> LastRedModDeploy = new();
+
+    // Afterburn: Apply used to say "applied successfully" while REDmod mods were silently left switched off because
+    // the free REDmod add-on wasn't installed. Say so plainly. Apply also runs before and after playing, so the same
+    // message isn't repeated more than once every few minutes.
+    private static long _lastRedModWarningTicks = long.MinValue / 2;
+    private static readonly TimeSpan RedModWarningGap = TimeSpan.FromMinutes(5);
+
+    private void WarnRedModMissing(int numRedModDirs)
+    {
+        try
+        {
+            var now = Environment.TickCount64;
+            var last = Interlocked.Read(ref _lastRedModWarningTicks);
+            if (now - last < (long)RedModWarningGap.TotalMilliseconds) return;
+            if (Interlocked.CompareExchange(ref _lastRedModWarningTicks, now, last) != last) return;
+
+            var notifications = _provider.GetService<NexusMods.UI.Sdk.IWindowNotificationService>();
+            if (notifications is null) return;
+
+            var mods = numRedModDirs == 1 ? "1 REDmod mod is" : $"{numRedModDirs:N0} REDmod mods are";
+            var text = $"{mods} NOT working: the free \"Cyberpunk 2077 REDmod\" add-on isn't installed. " +
+                       "Install it from your game store's DLC page (Steam, GOG or Epic), then start the game with Afterburn's Play button and Afterburn will switch them on. Your other mods are applied.";
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                notifications.ShowToast(text, NexusMods.UI.Sdk.ToastNotificationVariant.Failure, TimeSpan.FromSeconds(25)));
+        }
+        catch (Exception e)
+        {
+            Logger.LogDebug(e, "Couldn't show the missing REDmod warning");
+        }
+    }
 
     /// <summary>
     /// Everything redMod.exe deploy depends on: the REDmod load order, every file in the game's "mods" folder (path, size,
