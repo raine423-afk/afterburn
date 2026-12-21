@@ -6,6 +6,7 @@ using NexusMods.Abstractions.Loadouts;
 using NexusMods.Games.TestFramework;
 using NexusMods.Paths;
 using NexusMods.Sdk.Games;
+using NexusMods.Sdk.Loadouts;
 using NexusMods.StandardGameLocators.TestHelpers;
 using Xunit.Abstractions;
 
@@ -97,6 +98,79 @@ public class LocalGameFilesTests(ITestOutputHelper helper) : ACyberpunkIsolatedG
         OnDisk(GameExe).Should().BeTrue();
         OnDisk(GameArchive).Should().BeTrue();
         LocalGameFile.FindByGame(Connection.Db, metadataId).Should().BeEmpty();
+    }
+
+    private string Read(GamePath path) => File.ReadAllText(GameInstallation.Locations.ToAbsolutePath(path).ToString());
+
+    private async Task<Loadout.ReadOnly> Sync(Loadout.ReadOnly loadout) => await Synchronizer.Synchronize(loadout.Rebase(Connection.Db));
+
+    [Fact]
+    public async Task AGameFileTheGameUpdatesFollowsTheNewVersionInEveryLoadout()
+    {
+        await WriteGameFiles();
+        var loadoutA = await CreateLoadout();
+        var loadoutB = await CreateLoadout();
+        loadoutA = await Sync(loadoutA);
+
+        // The game updates its exe (or rewrites its settings file).
+        await GameInstallation.Locations.ToAbsolutePath(GameExe).WriteAllTextAsync("the game, version 2");
+        loadoutA = await Sync(loadoutA);
+
+        LoadoutItem.FindByLoadout(Connection.Db, loadoutA.LoadoutId).OfTypeLoadoutItemWithTargetPath()
+            .Select(i => (GamePath)i.TargetPath).Should().NotContain(GameExe, "the change belongs to the game, not to one loadout");
+
+        await Sync(loadoutB);
+        Read(GameExe).Should().Be("the game, version 2");
+        await Sync(loadoutA);
+        Read(GameExe).Should().Be("the game, version 2", "the old version is never put back");
+    }
+
+    [Fact]
+    public async Task AModInAnotherLoadoutOrADisabledModNeverHidesAGameFile()
+    {
+        await WriteGameFiles();
+        var loadoutA = await CreateLoadout();
+        var loadoutB = await CreateLoadout();
+
+        // Loadout B has a mod that replaces the game's exe; loadout A has a disabled mod that replaces the archive.
+        LoadoutItemGroupId disabledMod;
+        using (var tx = Connection.BeginTransaction())
+        {
+            await AddModAsync(tx, [GameExe.Path], loadoutB.LoadoutId, "Exe replacer");
+            disabledMod = AddEmptyGroup(tx, loadoutA.LoadoutId, "placeholder");
+            await tx.Commit();
+        }
+        using (var tx = Connection.BeginTransaction())
+        {
+            await AddModAsync(tx, [GameArchive.Path], loadoutA.LoadoutId, "Archive replacer");
+            await tx.Commit();
+        }
+        var archiveMod = LoadoutItem.FindByLoadout(Connection.Db, loadoutA.LoadoutId).First(i => i.Name == "Archive replacer");
+        await DisableItem(archiveMod.Id);
+
+        loadoutA = await Sync(loadoutA);
+        Read(GameArchive).Should().Be("the game's textures");
+
+        // The record is taken again (as after a game update) while loadout A is applied.
+        using (var tx = Connection.BeginTransaction())
+        {
+            foreach (var record in LocalGameFile.FindByGame(Connection.Db, loadoutA.InstallationId))
+                tx.Add(record.Id, LocalGameFile.GameVersionKey, "an older version");
+            await tx.Commit();
+        }
+        loadoutA = await Sync(loadoutA);
+
+        var recorded = LocalGameFile.FindByGame(Connection.Db, loadoutA.InstallationId).Select(f => (GamePath)f.Path).ToArray();
+        recorded.Should().Contain([GameExe, GameArchive]);
+        Read(GameExe).Should().Be("the game itself");
+        Read(GameArchive).Should().Be("the game's textures");
+
+        // Switching to B puts the mod's exe in; switching back puts the game's own exe back.
+        await Sync(loadoutB);
+        Read(GameExe).Should().NotBe("the game itself");
+        await Sync(loadoutA);
+        Read(GameExe).Should().Be("the game itself");
+        Read(GameArchive).Should().Be("the game's textures");
     }
 
     /// <summary>

@@ -706,9 +706,10 @@ public partial class ALoadoutSynchronizer : ILoadoutSynchronizer
             .GetGameFiles((loadout.Installation.Store, loadout.LocatorIds.ToArray()))
             .Select(file => file.Path)
             .ToHashSet();
-        // Afterburn: plus the game files recorded from the user's own game folder
-        foreach (var local in LocalGameFile.FindByGame(loadout.Db, loadout.InstallationId))
-            versionFiles.Add(local.Path);
+
+        // Afterburn: for installs the database doesn't cover, the recorded game files follow what's on disk instead.
+        if (versionFiles.Count == 0)
+            loadout = await ReprocessOverridesForLocalGameFiles(loadout);
 
         // Find all files in the overrides that match a path in the new files
         var toDelete = from grp in LoadoutItem.FindByLoadout(loadout.Db, loadout).OfTypeLoadoutItemGroup().OfTypeLoadoutOverridesGroup()
@@ -743,6 +744,54 @@ public partial class ALoadoutSynchronizer : ILoadoutSynchronizer
             };
         }
 
+        var result = await tx.Commit();
+        return loadout.Rebase(result.Db);
+    }
+
+    /// <summary>
+    /// Afterburn: when the game or the player changes one of the recorded game files (a game update, StarfieldPrefs.ini
+    /// rewritten by the game), the change is first picked up as an "override". Move it into the record instead, so the
+    /// game file simply follows the new version in every loadout: it isn't put back to the old version on the next
+    /// Apply, and other loadouts don't try to restore a version that was never backed up. Deletions stay as they are.
+    /// </summary>
+    private async ValueTask<Loadout.ReadOnly> ReprocessOverridesForLocalGameFiles(Loadout.ReadOnly loadout)
+    {
+        var records = new Dictionary<GamePath, LocalGameFile.ReadOnly>();
+        foreach (var record in LocalGameFile.FindByGame(loadout.Db, loadout.InstallationId))
+            records.TryAdd(record.Path, record);
+        if (records.Count == 0) return loadout;
+
+        var matches = (from grp in LoadoutItem.FindByLoadout(loadout.Db, loadout).OfTypeLoadoutItemGroup().OfTypeLoadoutOverridesGroup()
+            from item in grp.AsLoadoutItemGroup().Children.OfTypeLoadoutItemWithTargetPath()
+            let path = (GamePath)item.TargetPath
+            where records.ContainsKey(path)
+            select (Item: item, Path: path)).ToList();
+        if (matches.Count == 0) return loadout;
+
+        using var tx = Connection.BeginTransaction();
+        var changed = false;
+        foreach (var (item, path) in matches)
+        {
+            // A game file the player deleted stays deleted (it's a "deleted file" entry, not a file).
+            if (!item.TryGetAsLoadoutFile(out var loadoutFile)) continue;
+
+            var record = records[path];
+            if (record.Hash != loadoutFile.Hash || record.Size != loadoutFile.Size)
+            {
+                tx.Add(record.Id, LocalGameFile.Hash, loadoutFile.Hash);
+                tx.Add(record.Id, LocalGameFile.Size, loadoutFile.Size);
+            }
+
+            tx.Delete(item, recursive: false);
+            _ = new GameBackedUpFile.New(tx)
+            {
+                Hash = loadoutFile.Hash,
+                GameInstallId = loadout.InstallationId,
+            };
+            changed = true;
+        }
+
+        if (!changed) return loadout;
         var result = await tx.Commit();
         return loadout.Rebase(result.Db);
     }
@@ -1545,31 +1594,47 @@ public partial class ALoadoutSynchronizer : ILoadoutSynchronizer
             if (_fileHashService.GetGameFiles((store, locatorIds)).Any()) return;
 
             var db = Connection.Db;
-            var key = LocalGameFilesKey(store, locatorIds);
+            var baseKey = LocalGameFilesKey(store, locatorIds);
+            string? version = null;
             try
             {
                 var installation = loadout.InstallationInstance;
-                if (installation.Game.GetLocalVersion(installation).HasValue)
-                    key += "@" + installation.Game.GetLocalVersion(installation).Value;
+                var local = installation.Game.GetLocalVersion(installation);
+                if (local.HasValue) version = local.Value.ToString();
             }
             catch (Exception e)
             {
                 Logger.LogDebug(e, "Couldn't read the installed version of {Game}", metadata.Name);
             }
-            var existing = LocalGameFile.FindByGame(db, metadata.Id).ToArray();
-            if (existing.Length > 0 && existing.All(e => e.GameVersionKey == key)) return;
 
-            // Paths that a mod (not the "overrides" group of ingested files) puts in the game folder
-            var modPaths = new HashSet<GamePath>();
-            foreach (var otherLoadout in Loadout.All(db).Where(l => l.InstallationId.Value == metadata.Id))
+            var key = version is null ? baseKey : baseKey + "@" + version;
+            var existing = LocalGameFile.FindByGame(db, metadata.Id).ToArray();
+            if (existing.Length > 0)
             {
-                foreach (var item in LoadoutItem.FindByLoadout(db, otherLoadout).OfTypeLoadoutItemWithTargetPath())
+                if (existing.All(e => e.GameVersionKey == key)) return;
+                // The version couldn't be read this time: don't take the record again just because of that.
+                if (version is null && existing.All(e => e.GameVersionKey == baseKey || e.GameVersionKey.StartsWith(baseKey + "@", StringComparison.Ordinal))) return;
+            }
+
+            // Files a mod puts on disk right now: what's on disk at those paths is the mod's file, not the game's. Only
+            // the mods applied last time count (enabled ones that win), and only when the file on disk is that mod's
+            // version, so a disabled mod or a mod in another loadout never hides a game file.
+            var modFiles = new Dictionary<GamePath, Hash>();
+            var appliedId = Sdk.Games.GameInstallMetadata.LastSyncedLoadout.TryGetValue(metadata, out var lastId) ? lastId : loadout.Id;
+            var applied = Loadout.Load(db, appliedId);
+            if (applied.IsValid())
+            {
+                foreach (var tuple in WinningFilesQuery(db, applied))
                 {
-                    var asItem = item.AsLoadoutItem();
-                    if (asItem.Contains(LoadoutItem.Parent) && LoadoutOverridesGroup.Load(db, asItem.ParentId).IsValid()) continue;
-                    modPaths.Add(item.TargetPath);
+                    if (ToItemType(tuple.ItemType) != LoadoutSourceItemType.Loadout) continue;
+                    var item = LoadoutItem.Load(db, tuple.Id);
+                    if (item.Contains(LoadoutItem.Parent) && LoadoutOverridesGroup.Load(db, item.ParentId).IsValid()) continue;
+                    modFiles[new GamePath(tuple.Location, tuple.Path)] = tuple.Hash;
                 }
             }
+
+            var oldRecords = new Dictionary<GamePath, LocalGameFile.ReadOnly>();
+            foreach (var old in existing) oldRecords.TryAdd(old.Path, old);
 
             using var tx = Connection.BeginTransaction();
             foreach (var old in existing)
@@ -1579,13 +1644,22 @@ public partial class ALoadoutSynchronizer : ILoadoutSynchronizer
             foreach (var (path, part) in diskState)
             {
                 if (GamePathFilter.ShouldFilter(path)) continue;
-                if (modPaths.Contains(path)) continue;
+
+                var hash = part.Hash;
+                var size = part.Size;
+                if (modFiles.TryGetValue(path, out var modHash) && modHash == part.Hash)
+                {
+                    // A mod's file is on disk here; keep what was recorded for the game's own file, if anything.
+                    if (!oldRecords.TryGetValue(path, out var old)) continue;
+                    hash = old.Hash;
+                    size = old.Size;
+                }
 
                 _ = new LocalGameFile.New(tx)
                 {
                     Path = path.ToGamePathParentTuple(metadata.Id),
-                    Hash = part.Hash,
-                    Size = part.Size,
+                    Hash = hash,
+                    Size = size,
                     GameId = metadata.Id,
                     GameVersionKey = key,
                 };
@@ -1602,6 +1676,9 @@ public partial class ALoadoutSynchronizer : ILoadoutSynchronizer
     }
 
     #endregion
+
+    /// <inheritdoc />
+    public virtual Task AfterUnmanage(GameInstallation installation) => Task.CompletedTask;
 
     public virtual async Task ResetToOriginalGameState(GameInstallation installation, LocatorId[] locatorIds)
     {

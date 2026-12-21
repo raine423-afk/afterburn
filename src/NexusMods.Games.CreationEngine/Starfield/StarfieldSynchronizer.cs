@@ -110,23 +110,31 @@ public class StarfieldSynchronizer : ACreationEngineSynchronizer
     }
 
     /// <summary>
-    /// Afterburn: after the game folder is put back to how it was (switching loadouts or unmanaging), also put back
-    /// StarfieldCustom.ini, and drop plugins that are no longer installed from Plugins.txt. The next Apply sets the ini
-    /// again.
+    /// Afterburn: when the game stops being managed, put StarfieldCustom.ini back the way it was (or remove it if
+    /// Afterburn created it). Not done when switching loadouts: the new loadout needs the setting too.
     /// </summary>
-    public override async Task ResetToOriginalGameState(GameInstallation installation, LocatorId[] locatorIds)
+    public override Task AfterUnmanage(GameInstallation installation)
     {
-        await base.ResetToOriginalGameState(installation, locatorIds);
-        var locations = installation.Locations;
-
         try
         {
-            StarfieldCustomIni.Restore(locations.ToAbsolutePath(StarfieldKnownPaths.CustomIni).ToString(), Logger);
+            StarfieldCustomIni.Restore(installation.Locations.ToAbsolutePath(StarfieldKnownPaths.CustomIni).ToString(), Logger);
         }
         catch (Exception e)
         {
             Logger.LogWarning(e, "Couldn't put StarfieldCustom.ini back the way it was");
         }
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Afterburn: after the game folder is put back to how it was (switching loadouts or unmanaging), drop plugins that
+    /// are no longer installed from Plugins.txt.
+    /// </summary>
+    public override async Task ResetToOriginalGameState(GameInstallation installation, LocatorId[] locatorIds)
+    {
+        await base.ResetToOriginalGameState(installation, locatorIds);
+        var locations = installation.Locations;
 
         try
         {

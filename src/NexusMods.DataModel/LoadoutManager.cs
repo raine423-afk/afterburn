@@ -312,6 +312,17 @@ internal partial class LoadoutManager : ILoadoutManager
             var metadata = _gameRegistry.ForceGetMetadata(installation);
 
             if (GetCurrentlyActiveLoadout(installation).HasValue && cleanGameFolder) await DeactivateCurrentLoadout(installation, cancellationToken: cancellationToken);
+            if (cleanGameFolder)
+            {
+                try
+                {
+                    await installation.GetGame().Synchronizer.AfterUnmanage(installation);
+                }
+                catch (Exception e)
+                {
+                    _logger.LogWarning(e, "Couldn't undo {Game}'s settings changes while unmanaging", installation.Game.DisplayName);
+                }
+            }
             await ctx.YieldAsync();
 
             {

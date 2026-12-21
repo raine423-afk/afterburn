@@ -75,7 +75,8 @@ WITH all_files AS
     0 Layer 
   FROM file_hashes.loadout_files(db)
   UNION
-  -- Afterburn: game files recorded from the user's own game folder (installs the game file database doesn't cover)
+  -- Afterburn: game files recorded from the user's own game folder (installs the game file database doesn't cover).
+  -- Layer -1, below the database's game files: if the database later covers the install, its version wins.
   SELECT
     loadout.Id Loadout,
     NULL Id,
@@ -83,7 +84,7 @@ WITH all_files AS
     local_file.Hash,
     local_file.Size,
     'Game'::synchronizer.ItemType ItemType,
-    0 Layer
+    -1 Layer
   FROM MDB_LOCALGAMEFILE(Db=>db) local_file
     INNER JOIN MDB_LOADOUT(Db=>db) loadout ON loadout.Installation = local_file.Game
   UNION
