@@ -33,7 +33,7 @@
     <PackageVersion Include="FetchBannerlordVersion" Version="1.0.6.46" />
     <PackageVersion Include="Nito.AsyncEx" Version="5.1.2" />
     <PackageVersion Include="NLog" Version="6.0.3" />
-    <PackageVersion Include="Noggog.CSharpExt" Version="2.73.3" />
+    <PackageVersion Include="Noggog.CSharpExt" Version="4.3.0" />
     <PackageVersion Include="NuGet.Versioning" Version="6.14.0" />
     <PackageVersion Include="ObservableCollections" Version="3.3.4" />
     <PackageVersion Include="ObservableCollections.R3" Version="3.3.4" />
