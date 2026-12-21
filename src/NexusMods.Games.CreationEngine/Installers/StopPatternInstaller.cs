@@ -104,6 +104,17 @@ public class StopPatternInstaller(IServiceProvider serviceProvider) : ALibraryAr
     /// </summary>
     public Extension[] ArchiveLikeExtensions { get; init; } = [KnownCEExtensions.BSA, KnownCEExtensions.BA2];
 
+    /// <summary>
+    /// Afterburn: files that belong somewhere other than the game folder, e.g. "Documents/My Games/Starfield/...".
+    /// Each pattern is matched against the whole path in the archive; its "rest" group is the path below the target.
+    /// </summary>
+    public (string Pattern, GamePath Target)[] OtherTargets { get; init; } = [];
+
+    /// <summary>
+    /// Afterburn: files that are never installed (readmes inside source-code folders and the like).
+    /// </summary>
+    public string[] SkipPatterns { get; init; } = [];
+
 #endregion
 
     private bool _isBuilt = false;
@@ -114,6 +125,8 @@ public class StopPatternInstaller(IServiceProvider serviceProvider) : ALibraryAr
     private Regex _stopPatterns = null!;
     private Regex _engineFiles = null!;
     private RelativePath[] _topLevelPaths = null!;
+    private (Regex Pattern, GamePath Target)[] _otherTargets = [];
+    private Regex? _skip;
 
 
     /// <summary>
@@ -125,6 +138,7 @@ public class StopPatternInstaller(IServiceProvider serviceProvider) : ALibraryAr
         _gameFolders = GameAliases.Select(g => RelativePath.FromUnsanitizedInput(g)).ToArray();
         _engineFiles = CombineRegexes(EngineFiles);
         _topLevelPaths = TopLevelDirs.Select(t => RelativePath.FromUnsanitizedInput(t)).ToArray();
+        _skip = SkipPatterns.Length > 0 ? CombineRegexes(SkipPatterns) : null;
         _isBuilt = true;
 
         // Now combine all the sources of stop patterns
@@ -132,16 +146,25 @@ public class StopPatternInstaller(IServiceProvider serviceProvider) : ALibraryAr
         List<string> patterns = new();
         
         foreach (var ext in PluginLikeExtensions)
-            patterns.Add($"\\{ext.ToString()}$");
+            patterns.Add($"{Regex.Escape(ext.ToString())}$");
         
+        // Afterburn: Extension.ToString() already includes the dot; the original "\\.{ext}" built "\..ba2$", which
+        // never matched, so archives (.ba2/.bsa) were never recognised.
         foreach (var ext in ArchiveLikeExtensions)
-            patterns.Add($"\\.{ext.ToString()}$");
+            patterns.Add($"{Regex.Escape(ext.ToString())}$");
         
         foreach (var dir in TopLevelDirs)
             patterns.Add($"(^|/)({dir})(/|$)");
         
         foreach (var pattern in StopPatterns)
             patterns.Add(pattern);
+
+        // Afterburn: engine files (e.g. sfse_loader.exe) also show where the mod's top is, so a wrapper folder like
+        // "sfse_0_2_21/" is stepped into instead of being copied into the game folder.
+        foreach (var pattern in EngineFiles)
+            patterns.Add(pattern);
+
+        _otherTargets = OtherTargets.Select(t => (new Regex(t.Pattern, RegexOptions.Compiled | RegexOptions.IgnoreCase), t.Target)).ToArray();
         
         _stopPatterns = CombineRegexes(patterns.ToArray());
         
@@ -164,27 +187,18 @@ public class StopPatternInstaller(IServiceProvider serviceProvider) : ALibraryAr
     {
         if (!_isBuilt)
             throw new InvalidOperationException("The installer has not been built yet.");
-            
+
         // Flatten all files
         var allFiles = libraryArchive.Children.ToArray();
-        
+
         if (allFiles.Length == 0)
             return ValueTask.FromResult(FailWithReason("The provided library archive has no files"));
 
-        // Compute the root prefix
-        var rootPrefix = ComputeEffectiveRootPrefix(allFiles);
-
-        foreach (var file in allFiles)
+        var targets = Plan(allFiles.Select(f => f.Path).ToArray());
+        for (var i = 0; i < allFiles.Length; i++)
         {
-            if (!file.Path.InFolder(rootPrefix))
-                continue;
-            
-            var rel = StripLeadingData(file.Path.RelativeTo(rootPrefix));
-
-            var targetBase = _engineFiles.IsMatch(rel.ToString()) ? EnginePath : DataPath;
-
-            var target = new GamePath(targetBase.LocationId, targetBase.Path / rel);
-            
+            if (targets[i] is not { } target) continue;
+            var file = allFiles[i];
             var libFile = file.AsLibraryFile();
             _ = new LoadoutFile.New(transaction, out var id)
             {
@@ -206,10 +220,65 @@ public class StopPatternInstaller(IServiceProvider serviceProvider) : ALibraryAr
         return ValueTask.FromResult<InstallerResult>(new Success());
     }
 
-    private RelativePath ComputeEffectiveRootPrefix(LibraryArchiveFileEntry.ReadOnly[] files)
+    /// <summary>
+    /// Afterburn: where each file of an archive goes (null = not installed). Public so it can be tested without a
+    /// real download.
+    /// </summary>
+    public GamePath?[] Plan(RelativePath[] files)
+    {
+        if (!_isBuilt)
+            throw new InvalidOperationException("The installer has not been built yet.");
+
+        var result = new GamePath?[files.Length];
+
+        // Files aimed at another place (e.g. Documents) are handled first and don't count for the root folder.
+        var rest = new List<int>();
+        for (var i = 0; i < files.Length; i++)
+        {
+            var path = files[i].ToString();
+            if (_skip is not null && _skip.IsMatch(path)) continue;
+
+            var other = _otherTargets.Select(t => (Match: t.Pattern.Match(path), t.Target)).FirstOrDefault(m => m.Match.Success);
+            if (other.Match is { Success: true } match)
+            {
+                var below = match.Groups["rest"].Value;
+                if (below.Length > 0)
+                    result[i] = new GamePath(other.Target.LocationId, other.Target.Path / RelativePath.FromUnsanitizedInput(below));
+                continue;
+            }
+
+            rest.Add(i);
+        }
+
+        var rootPrefix = ComputeEffectiveRootPrefix(rest.Select(i => files[i]).ToArray());
+        var rootIsGameFolder = _gameFolders.Contains(rootPrefix);
+        foreach (var i in rest)
+        {
+            var file = files[i];
+            if (!file.InFolder(rootPrefix))
+                continue;
+
+            var relToRoot = file.RelativeTo(rootPrefix);
+            var rel = StripLeadingData(relToRoot);
+            GamePath targetBase;
+            if (_engineFiles.IsMatch(rel.ToString()))
+                targetBase = EnginePath;
+            else if (rootIsGameFolder && !relToRoot.InFolder(_dataPrefix) && !StopMatched(relToRoot))
+                // Afterburn: inside a folder named after the game ("Starfield/", "root/"), anything that isn't a Data
+                // file belongs next to the game's exe.
+                targetBase = EnginePath;
+            else
+                targetBase = DataPath;
+            result[i] = new GamePath(targetBase.LocationId, targetBase.Path / rel);
+        }
+
+        return result;
+    }
+
+    private RelativePath ComputeEffectiveRootPrefix(RelativePath[] files)
     {
         var firstSegments = files
-            .Select(file => file.Path.TopParent)
+            .Select(file => file.TopParent)
             .Where(file => file != default(RelativePath))
             .Distinct()
             .ToArray();
@@ -258,11 +327,11 @@ public class StopPatternInstaller(IServiceProvider serviceProvider) : ALibraryAr
     /// <summary>
     /// Returns true if the folder is likely to be a wrapper for a mod.
     /// </summary>
-    private bool FolderLikelyWrapper(LibraryArchiveFileEntry.ReadOnly[] files, RelativePath prefix)
+    private bool FolderLikelyWrapper(RelativePath[] files, RelativePath prefix)
     {
         foreach (var file in files)
         {
-            if (TryToRelativePathBelow(file.Path, prefix, out var below) && StopMatched(below))
+            if (TryToRelativePathBelow(file, prefix, out var below) && StopMatched(below))
             {
                 return true;
             }
@@ -270,13 +339,13 @@ public class StopPatternInstaller(IServiceProvider serviceProvider) : ALibraryAr
         return false;
     }
 
-    private bool HasStopPatternAtOrBelow(LibraryArchiveFileEntry.ReadOnly[] files, RelativePath prefix)
+    private bool HasStopPatternAtOrBelow(RelativePath[] files, RelativePath prefix)
     {
         foreach (var file in files)
         {
-            if (file.Path == default(RelativePath) || file.Path.InFolder(prefix))
+            if (file == default(RelativePath) || file.InFolder(prefix))
             {
-                if (StopMatched(file.Path))
+                if (StopMatched(file))
                     return true;
                 
             }

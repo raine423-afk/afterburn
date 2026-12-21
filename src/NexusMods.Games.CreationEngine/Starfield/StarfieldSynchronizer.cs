@@ -59,6 +59,16 @@ public class StarfieldSynchronizer : ACreationEngineSynchronizer
             Logger.LogWarning(e, "Couldn't read Starfield's current load order; merging with the last saved copy instead");
         }
 
+        // Starfield ignores mods' loose files unless StarfieldCustom.ini has the right settings.
+        try
+        {
+            StarfieldCustomIni.Apply(locations.ToAbsolutePath(StarfieldKnownPaths.CustomIni).ToString(), Logger);
+        }
+        catch (Exception e)
+        {
+            Logger.LogWarning(e, "Couldn't update StarfieldCustom.ini; mods' loose files may not load");
+        }
+
         return await base.Synchronize(loadout, job);
     }
 

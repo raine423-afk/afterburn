@@ -1,22 +1,71 @@
 using NexusMods.Abstractions.Library.Installers;
 using NexusMods.Games.CreationEngine.Installers;
+using NexusMods.Paths;
+using NexusMods.Sdk.Games;
 
 namespace NexusMods.Games.CreationEngine.Starfield;
 
 /// <summary>
-/// Afterburn: the Starfield mod installer settings (filled in properly in a later step).
+/// Afterburn: how Starfield mods are laid out, from a sample of 705 Nexus Mods archives plus Vortex's and MO2's rules.
 /// </summary>
 public static class StarfieldInstallers
 {
-    public static ILibraryItemInstaller CreateStopPatternInstaller(IServiceProvider provider)
+    /// <summary>
+    /// Folders that live directly in Starfield's Data folder (vanilla ones and those used by common frameworks).
+    /// </summary>
+    public static readonly string[] DataFolders =
+    [
+        "textures", "meshes", "geometries", "materials", "interface", "scripts", "sound", "sounds", "strings",
+        "video", "sfse", "terrain", "particles", "planetdata", "shadersfx", "lodsettings", "facegen", "music",
+        "naf", "saf", "osf", "mcm",
+    ];
+
+    /// <summary>
+    /// Files that go next to Starfield.exe instead of into Data (paths relative to the mod's top folder).
+    /// </summary>
+    public static readonly string[] EngineFiles =
+    [
+        // Starfield Script Extender (Steam only)
+        @"^sfse_loader\.exe$",
+        @"^sfse_\d+_\d+_\d+\.dll$",
+        // DLL proxies used by ASI loaders, ReShade, DXVK, frame generation and achievement enablers
+        @"^(d3d8|d3d9|d3d10|d3d11|d3d12|d3d12core|dxgi|ddraw|dinput|dinput8|dsound|version|winmm|winhttp|wininet|msacm32|msvfw32|xlive|bink2w64|bink2w64hooked|vorbisfile|vcruntime140_1)\.dll$",
+        // ASI mods (Ultimate ASI Loader reads the game folder and a "Plugins" folder next to it)
+        @"^[^/]+\.asi$",
+        @"^plugins/[^/]+\.(asi|ini)$",
+        @"^(streamline|reshade-shaders)/",
+        @"^(dxvk\.conf|reshade\.ini|bink2w64\.ini|global\.ini)$",
+    ];
+
+    /// <summary>
+    /// Files some mods ship for the Documents\My Games\Starfield folder.
+    /// </summary>
+    public static readonly (string Pattern, GamePath Target)[] OtherTargets =
+    [
+        (@"(^|/)(documents/)?my games/starfield/(?<rest>.+)$", new GamePath(LocationId.Preferences, "")),
+        (@"(^|/)mygamesstarfield/(?<rest>.+)$", new GamePath(LocationId.Preferences, "")),
+    ];
+
+    /// <summary>
+    /// The script extender's source code and readmes aren't needed in the game.
+    /// </summary>
+    public static readonly string[] SkipPatterns =
+    [
+        @"(^|/)sfse_\d+_\d+_\d+/src/",
+        @"(^|/)sfse_(readme|whatsnew)\.txt$",
+    ];
+
+    public static StopPatternInstaller CreateStopPatternInstaller(IServiceProvider provider)
     {
         return new StopPatternInstaller(provider)
         {
             GameId = Starfield.GameId,
-            GameAliases = ["Starfield"],
-            TopLevelDirs = KnownPaths.CommonTopLevelFolders,
-            StopPatterns = ["(^|/)sfse(/|$)"],
-            EngineFiles = [@"sfse_loader\.exe", @"sfse_.*\.dll"],
+            GameAliases = ["Starfield", "root", "Starfield root"],
+            TopLevelDirs = DataFolders,
+            StopPatterns = [],
+            EngineFiles = EngineFiles,
+            OtherTargets = OtherTargets,
+            SkipPatterns = SkipPatterns,
         }.Build();
     }
 }
