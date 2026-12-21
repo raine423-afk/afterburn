@@ -21,26 +21,25 @@ public class MissingMasterEmitter : ILoadoutDiagnosticEmitter
         _game = game;
     }
     
-    public IAsyncEnumerable<Diagnostic> Diagnose(Loadout.ReadOnly loadout, CancellationToken cancellationToken)
-    {
-        throw new NotImplementedException();
-    }
+    public IAsyncEnumerable<Diagnostic> Diagnose(Loadout.ReadOnly loadout, CancellationToken cancellationToken) => AsyncEnumerable.Empty<Diagnostic>();
 
-    public async IAsyncEnumerable<Diagnostic> Diagnose(Loadout.ReadOnly loadout, FrozenDictionary<GamePath, SyncNode> syncTree, CancellationToken cancellationToken)
+    public async IAsyncEnumerable<Diagnostic> Diagnose(Loadout.ReadOnly loadout, FrozenDictionary<GamePath, SyncNode> syncTree, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
     {
         await Task.Yield();
         
-        var plugins = syncTree.Where(static node =>
+        // Afterburn: every folder the game loads plugins from.
+        var folders = _game.PluginFolders;
+        var plugins = syncTree.Where(node =>
             node.Value.HaveLoadout &&
             KnownCEExtensions.Plugins.Contains(node.Key.Extension) &&
-            node.Key.Parent == KnownPaths.Data);
+            folders.Contains(node.Key.Parent));
         
         // Index the plugins in the loadout
         Dictionary<string, LoadoutItemGroup.ReadOnly> pluginsInLoadout = new();
         foreach (var item in LoadoutItem.FindByLoadout(loadout.Db, loadout).OfTypeLoadoutItemWithTargetPath())
         {
             var path = (GamePath)item.TargetPath;
-            if (path.LocationId == LocationId.Game && path.Parent == KnownPaths.Data && KnownCEExtensions.Plugins.Contains(path.Extension))
+            if (folders.Contains(path.Parent) && KnownCEExtensions.Plugins.Contains(path.Extension))
                 pluginsInLoadout[path.FileName] = item.AsLoadoutItem().Parent;
 
         }
@@ -49,7 +48,17 @@ public class MissingMasterEmitter : ILoadoutDiagnosticEmitter
         Dictionary<ModKey, (SyncNode Node, IMod Header)> pluginHeaders = new();
         foreach (var (key, node) in plugins)
         {
-            var header = await _game.ParsePlugin(node.Loadout.Hash, key.Path.FileName);
+            IMod? header;
+            try
+            {
+                header = await _game.ParsePlugin(node.Loadout.Hash, key.Path.FileName);
+            }
+            catch (Exception)
+            {
+                // Afterburn: an unreadable plugin must not stop the health check.
+                continue;
+            }
+
             if (header == null)
                 continue;
             pluginHeaders[header.ModKey] = (node, header!);
@@ -64,15 +73,19 @@ public class MissingMasterEmitter : ILoadoutDiagnosticEmitter
                 if (pluginHeaders.ContainsKey(master.Master))
                     continue;
 
+                // Afterburn: the game's own plugins always count as present (on Xbox the add-ons live in other folders).
+                if (_game.IsImplicitlyActive(master.Master))
+                    continue;
+
+                // Afterburn: point at the mod the plugin comes from (the original pointed at the file, not the mod).
+                if (Starfield.StarfieldHealthEmitter.ModOf(loadout, header.Value.Node) is not { } pluginMod)
+                    continue;
+
                 // If the master is disabled, emit a diagnostic
                 if (pluginsInLoadout.TryGetValue(master.Master.FileName, out var disabled))
                 {
                     yield return Diagnostics.CreateMissingMasterIsDisabled(
-                        new LoadoutItemGroupReference()
-                        {
-                            TxId = loadout.Db.BasisTxId,
-                            DataId = header.Value.Node.Loadout.EntityId
-                        },
+                        pluginMod,
                         header.Key,
                         master.Master,
                         new LoadoutItemGroupReference()
@@ -86,11 +99,7 @@ public class MissingMasterEmitter : ILoadoutDiagnosticEmitter
                 else
                 {
                     yield return Diagnostics.CreateMissingMaster(
-                        new LoadoutItemGroupReference()
-                        {
-                            TxId = loadout.Db.BasisTxId,
-                            DataId = header.Value.Node.Loadout.EntityId
-                        },
+                        pluginMod,
                         header.Key,
                         master.Master
                     );

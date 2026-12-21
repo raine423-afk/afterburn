@@ -37,12 +37,12 @@ public class PluginsFile : IIntrinsicFile
     
     public async Task Write(Stream stream, Loadout.ReadOnly loadout, Dictionary<GamePath, SyncNode> syncTree)
     {
-        var plugins = await syncTree
-            .Where(p => p.Key.Parent == KnownPaths.Data && KnownCEExtensions.PluginFiles.Contains(p.Key.Extension))
-            .Where(p => p.Value.HaveLoadout)
-            .ToAsyncEnumerable()
-            .SelectAwait(MakeMetadata)
-            .ToDictionaryAsync(x => x.ModKey);
+        var plugins = new Dictionary<ModKey, Metadata>();
+        foreach (var entry in syncTree.Where(p => p.Key.Parent == KnownPaths.Data && KnownCEExtensions.PluginFiles.Contains(p.Key.Extension) && p.Value.HaveLoadout))
+        {
+            var metadata = await MakeMetadata(entry);
+            plugins[metadata.ModKey] = metadata;
+        }
 
         if (plugins.Count == 0)
             return;

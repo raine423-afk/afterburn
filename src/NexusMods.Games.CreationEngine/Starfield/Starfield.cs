@@ -63,6 +63,7 @@ public class Starfield : ICreationEngineGame, IGameData<Starfield>
         DiagnosticEmitters =
         [
             new MissingMasterEmitter(this),
+            new StarfieldHealthEmitter(),
         ];
 
         LibraryItemInstallers =
