@@ -34,6 +34,7 @@ All changes made 2026-11-09 unless noted.
 - `StopPatternInstaller`: fixed the archive pattern (it built `\..ba2$`, which never matched), engine files now mark wrapper folders, added targets outside the game folder and skip patterns, and the plan is testable on its own (`Plan`).
 - New tests in `tests/Games/NexusMods.Games.CreationEngine.Tests`, including real Starfield plugins from LOOT's testing-plugins (MIT license).
 - Xbox / Game Pass game detection is on by default and listed under General settings (`GameLocatorSettings.cs`, `ServiceExtensions.cs`).
+- 1.5.1: Starfield now shows up in My Games. 1.5.0 found it but hid it unless "Enable unsupported games" was on (`ExperimentalSettings.cs`).
 - 1.5.1: Afterburn writes only `bInvalidateOlderFiles=1` (Bethesda advises against `sResourceDataDirsFinal=`), takes out the extra line 1.5.0 added, keeps the player's own edits when it stops managing the game, and never writes, deletes or restores `StarfieldPrefs*.ini` / `StarfieldCustom*.ini` through a loadout (`StarfieldCustomIni.cs`, `StarfieldSynchronizer.cs`, `ALoadoutSynchronizer.cs`).
 - The Starfield tile and icon (`Resources/Starfield/`) are original drawings made for Afterburn; they don't use Bethesda artwork.
 

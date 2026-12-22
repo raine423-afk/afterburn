@@ -127,7 +127,7 @@ public static class Services
     
     private static IServiceCollection AddSupportedGames(this IServiceCollection services)
     {
-        // Afterburn supports Cyberpunk 2077 only.
+        // Afterburn supports Cyberpunk 2077 and Starfield. Keep ExperimentalSettings.SupportedGames in step, or a game stays hidden.
         Games.RedEngine.Services.AddRedEngineGames(services);
         Games.CreationEngine.Services.AddCreationEngine(services);
         return services;

@@ -22,8 +22,9 @@ public record ExperimentalSettings : ISettings
     [JsonIgnore]
     public readonly GameId[] SupportedGames =
     [
-        GameId.From("StardewValley"),
+        // Afterburn: a game missing here is hidden from My Games, even when it was found.
         GameId.From("RedEngine.Cyberpunk2077"),
+        GameId.From("CreationEngine.Starfield"),
     ];
 
     public static ISettingsBuilder Configure(ISettingsBuilder settingsBuilder)
