@@ -84,7 +84,7 @@ If a mod is still used by another collection or loadout, Afterburn tells you bef
 Afterburn finds Starfield on Steam and on Xbox / Game Pass (the game must be installed in an Xbox games folder such as `C:\XboxGames`, not in the protected WindowsApps folder). When you press **Apply**, Afterburn:
 
 - adds your mods to Starfield's load order (`Plugins.txt`) without switching off anything you turned off in the game, including Creations, and keeps a backup of the file;
-- adds the two settings Starfield needs to load loose mod files (`bInvalidateOlderFiles=1` and `sResourceDataDirsFinal=` under `[Archive]` in `Documents\My Games\Starfield\StarfieldCustom.ini`), keeping everything else in that file and backing it up first.
+- adds the setting Starfield needs to load loose mod files (`bInvalidateOlderFiles=1` under `[Archive]` in `Documents\My Games\Starfield\StarfieldCustom.ini`), keeping everything else in that file and backing it up first. Your graphics, sound and control settings (`StarfieldPrefs.ini`) are never touched.
 
 Press **Play** in Afterburn to start the game: on Steam it uses the Starfield Script Extender if you installed it; on Xbox / Game Pass it starts the game through the Xbox app.
 

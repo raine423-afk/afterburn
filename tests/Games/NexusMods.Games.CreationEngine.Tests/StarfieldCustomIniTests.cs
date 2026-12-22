@@ -10,9 +10,9 @@ public class StarfieldCustomIniTests
     private static string L(params string[] lines) => string.Join("\r\n", lines) + "\r\n";
 
     [Fact]
-    public void MissingFileGetsTheTwoSettings()
+    public void MissingFileGetsTheSetting()
     {
-        StarfieldCustomIni.Merge(null).Should().Be(L("[Archive]", "bInvalidateOlderFiles=1", "sResourceDataDirsFinal="));
+        StarfieldCustomIni.Merge(null).Should().Be(L("[Archive]", "bInvalidateOlderFiles=1"));
     }
 
     [Fact]
@@ -38,7 +38,7 @@ public class StarfieldCustomIniTests
             "",
             "[Archive]",
             "bInvalidateOlderFiles=1",
-            "sResourceDataDirsFinal=",
+            "sResourceDataDirsFinal=STRINGS\\",
             "sResourceIndexFileList=Starfield - Textures01.ba2, MyMod - Textures.ba2",
             "",
             "[Display]",
@@ -62,14 +62,14 @@ public class StarfieldCustomIniTests
     public void CommentedOutSettingsDontCount()
     {
         StarfieldCustomIni.Merge(L("[Archive]", ";bInvalidateOlderFiles=1"))
-            .Should().Be(L("[Archive]", ";bInvalidateOlderFiles=1", "bInvalidateOlderFiles=1", "sResourceDataDirsFinal="));
+            .Should().Be(L("[Archive]", ";bInvalidateOlderFiles=1", "bInvalidateOlderFiles=1"));
     }
 
     [Fact]
     public void KeepsUnixNewlines()
     {
-        StarfieldCustomIni.Merge("[Archive]\nbInvalidateOlderFiles=1\n")
-            .Should().Be("[Archive]\nbInvalidateOlderFiles=1\nsResourceDataDirsFinal=\n");
+        StarfieldCustomIni.Merge("[Archive]\n")
+            .Should().Be("[Archive]\nbInvalidateOlderFiles=1\n");
     }
 
     [Fact]

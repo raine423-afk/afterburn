@@ -201,10 +201,27 @@ public class StarfieldSynchronizer : ACreationEngineSynchronizer
         if (name.Contains(".afterburn-", StringComparison.OrdinalIgnoreCase)) return true;
         if (path.LocationId == LocationId.Preferences)
         {
+            // The player's own settings: graphics, sound and controls (and any copies of that file), plus
+            // StarfieldCustom.ini, which StarfieldCustomIni edits itself. A loadout must never bring back an old copy.
+            if (IsPlayerSettingsFile(path)) return true;
             if (path.InFolder(new GamePath(LocationId.Preferences, "SFSE"))) return true;
             if (path.InFolder(new GamePath(LocationId.Preferences, "Data/Textures/Photos"))) return true;
         }
 
         return false;
+    }
+
+    protected override bool IsNeverManagedPath(GamePath path) => IsPlayerSettingsFile(path);
+
+    /// <summary>
+    /// StarfieldPrefs*.ini and StarfieldCustom*.ini directly in Documents\My Games\Starfield. Public for tests.
+    /// </summary>
+    public static bool IsPlayerSettingsFile(GamePath path)
+    {
+        if (path.LocationId != LocationId.Preferences || path.Parent != new GamePath(LocationId.Preferences, "")) return false;
+        var name = path.FileName.ToString();
+        return name.EndsWith(".ini", StringComparison.OrdinalIgnoreCase)
+               && (name.StartsWith("StarfieldPrefs", StringComparison.OrdinalIgnoreCase)
+                   || name.StartsWith("StarfieldCustom", StringComparison.OrdinalIgnoreCase));
     }
 }

@@ -400,7 +400,18 @@ public partial class ALoadoutSynchronizer : ILoadoutSynchronizer
                 };
             }
         }
+
+        // Afterburn: leave these files out completely, so nothing is ever written, deleted or recorded for them, also
+        // when an earlier version did record them.
+        foreach (var path in loadoutItems.Keys.Where(IsNeverManagedPath).ToArray())
+            loadoutItems.Remove(path);
     }
+
+    /// <summary>
+    /// Afterburn: files that belong to the player, not to a loadout (such as the game's graphics settings). They are
+    /// never written, deleted or put back, whether switching loadouts, applying or resetting the game.
+    /// </summary>
+    protected virtual bool IsNeverManagedPath(GamePath path) => false;
 
     /// <inheritdoc />
     public async Task<Dictionary<GamePath, SyncNode>> BuildSyncTree(Loadout.ReadOnly loadout)

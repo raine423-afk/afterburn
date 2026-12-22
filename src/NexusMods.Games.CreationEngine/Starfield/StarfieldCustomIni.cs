@@ -4,13 +4,16 @@ using Microsoft.Extensions.Logging;
 namespace NexusMods.Games.CreationEngine.Starfield;
 
 /// <summary>
-/// Afterburn: makes sure Documents\My Games\Starfield\StarfieldCustom.ini has the two settings Starfield needs to
-/// load mods' loose files, the same ones Vortex and Mod Organizer 2 write:
+/// Afterburn: makes sure Documents\My Games\Starfield\StarfieldCustom.ini has the setting Starfield needs to load
+/// mods' loose files:
 /// <code>
 /// [Archive]
 /// bInvalidateOlderFiles=1
-/// sResourceDataDirsFinal=
 /// </code>
+/// Bethesda's Creation Kit documentation (18 Nov 2026) says to use only this one, and to avoid the
+/// <c>sResourceDataDirsFinal=</c> line Vortex and Mod Organizer 2 also write: it is only used when the first setting is
+/// off, and it can cause errors when a game update ships loose files. Afterburn 1.5.0 did write it, so that line is
+/// taken out again where Afterburn added it; a line the player or another tool added is left alone.
 /// Everything else in the file is kept as it is (comments too), the original is backed up once, a read-only flag is
 /// cleared, and Starfield.ini is never touched. sPhotoModeFolder is deliberately not written: it breaks the in-game
 /// photo gallery (Vortex removed it for that reason).
@@ -20,9 +23,9 @@ public static class StarfieldCustomIni
     private static readonly (string Key, string Value)[] Required =
     [
         ("bInvalidateOlderFiles", "1"),
-        ("sResourceDataDirsFinal", ""),
     ];
 
+    private const string FinalDirsKey = "sResourceDataDirsFinal";
     private const string Section = "Archive";
     public const string BackupSuffix = ".afterburn-original";
 
@@ -101,8 +104,10 @@ public static class StarfieldCustomIni
             existing = new UTF8Encoding(false).GetString(bytes, hadBom ? 3 : 0, bytes.Length - (hadBom ? 3 : 0));
         }
 
-        var merged = Merge(existing);
-        if (existing is not null && ReferenceEquals(merged, existing)) return false;
+        var cleaned = existing;
+        if (existing is not null && AddedFinalDirs(path)) cleaned = RemoveBlankFinalDirs(existing);
+        var merged = Merge(cleaned);
+        if (existing is not null && merged == existing) return false;
 
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         if (existing is null)
@@ -126,37 +131,122 @@ public static class StarfieldCustomIni
     }
 
     /// <summary>
-    /// Puts the file back the way it was before Afterburn changed it: the saved original copy, or no file at all when
-    /// Afterburn created it. Returns true when something changed.
+    /// Takes Afterburn's setting out again: the saved original copy when nothing else changed since, or only
+    /// Afterburn's own line when the player or another tool edited the file in the meantime, so their edits are kept.
+    /// A file Afterburn created is removed if nothing else is left in it. Returns true when something changed.
     /// </summary>
     public static bool Restore(string path, ILogger logger)
     {
         var backup = path + BackupSuffix;
         var created = path + CreatedSuffix;
-        if (File.Exists(backup))
+        var hasBackup = File.Exists(backup);
+        if (!hasBackup && !File.Exists(created)) return false;
+
+        if (File.Exists(path))
         {
-            if (File.Exists(path))
+            var attributes = File.GetAttributes(path);
+            if (attributes.HasFlag(FileAttributes.ReadOnly)) File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+
+            var current = File.ReadAllText(path);
+            var original = hasBackup ? File.ReadAllText(backup) : null;
+            var restored = Unmerge(current, original);
+            if (original is not null && restored == original)
             {
-                var attributes = File.GetAttributes(path);
-                if (attributes.HasFlag(FileAttributes.ReadOnly)) File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+                File.Copy(backup, path, overwrite: true);
             }
-
-            File.Copy(backup, path, overwrite: true);
-            File.Delete(backup);
-            if (File.Exists(created)) File.Delete(created);
-            logger.LogInformation("Put `{Path}` back the way it was before Afterburn", path);
-            return true;
+            else if (original is null && string.IsNullOrWhiteSpace(restored))
+            {
+                File.Delete(path);
+            }
+            else if (restored != current)
+            {
+                var bytes = File.ReadAllBytes(path);
+                var hadBom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+                var tmp = path + ".afterburn-tmp";
+                File.WriteAllText(tmp, restored, new UTF8Encoding(encoderShouldEmitUTF8Identifier: hadBom));
+                File.Move(tmp, path, overwrite: true);
+            }
         }
 
-        if (File.Exists(created))
+        if (hasBackup) File.Delete(backup);
+        if (File.Exists(created)) File.Delete(created);
+        logger.LogInformation("Took Afterburn's setting out of `{Path}`", path);
+        return true;
+    }
+
+    /// <summary>
+    /// The text without Afterburn's changes. <paramref name="original"/> is the text before Afterburn first changed the
+    /// file, or null when Afterburn created it.
+    /// </summary>
+    public static string Unmerge(string current, string? original)
+    {
+        if (original is not null && (current == Merge(original) || current == original)) return original;
+
+        var newline = current.Contains("\r\n") ? "\r\n" : current.Contains('\n') ? "\n" : "\r\n";
+        var lines = current.Split(["\r\n", "\n"], StringSplitOptions.None).ToList();
+        foreach (var key in new[] { Required[0].Key, FinalDirsKey })
         {
-            if (File.Exists(path)) File.Delete(path);
-            File.Delete(created);
-            logger.LogInformation("Removed `{Path}`, which Afterburn had created", path);
-            return true;
+            var i = FindKey(lines, key);
+            if (i < 0) continue;
+            var before = original is null ? null : ReadValue(original, key);
+            if (key == FinalDirsKey && ValueOf(lines[i]).Length != 0) continue;
+            if (before is null) lines.RemoveAt(i);
+            else if (ValueOf(lines[i]) != before) lines[i] = $"{key}={before}";
         }
 
-        return false;
+        // Drop the section heading too when Afterburn added it and nothing else is in it.
+        var (start, end) = FindSection(lines);
+        if (start >= 0 && (original is null || FindSection(SplitLines(original)).Start < 0)
+                       && lines.Skip(start + 1).Take(end - start - 1).All(string.IsNullOrWhiteSpace))
+        {
+            var from = start > 0 && lines[start - 1].Trim().Length == 0 ? start - 1 : start;
+            lines.RemoveRange(from, start + 1 - from);
+        }
+
+        var text = string.Join(newline, lines);
+        return original is not null && text == original ? original : text;
+    }
+
+    /// <summary>
+    /// True when the blank sResourceDataDirsFinal line can only have come from Afterburn 1.5.0: Afterburn created the
+    /// file, or the copy saved before its first change doesn't have the setting.
+    /// </summary>
+    private static bool AddedFinalDirs(string path)
+    {
+        if (File.Exists(path + CreatedSuffix)) return true;
+        var backup = path + BackupSuffix;
+        return File.Exists(backup) && ReadValue(File.ReadAllText(backup), FinalDirsKey) is null;
+    }
+
+    /// <summary>
+    /// Removes a blank sResourceDataDirsFinal line; one with a value is the player's own and stays.
+    /// </summary>
+    public static string RemoveBlankFinalDirs(string text)
+    {
+        var newline = text.Contains("\r\n") ? "\r\n" : "\n";
+        var lines = SplitLines(text);
+        var i = FindKey(lines, FinalDirsKey);
+        if (i < 0 || ValueOf(lines[i]).Length != 0) return text;
+        lines.RemoveAt(i);
+        return string.Join(newline, lines);
+    }
+
+    private static List<string> SplitLines(string text) => text.Split(["\r\n", "\n"], StringSplitOptions.None).ToList();
+
+    private static int FindKey(List<string> lines, string key)
+    {
+        var (start, end) = FindSection(lines);
+        if (start < 0) return -1;
+        for (var i = end - 1; i > start; i--)
+            if (KeyOf(lines[i]) is { } k && k.Equals(key, StringComparison.OrdinalIgnoreCase)) return i;
+        return -1;
+    }
+
+    private static string? ReadValue(string text, string key)
+    {
+        var lines = SplitLines(text);
+        var i = FindKey(lines, key);
+        return i < 0 ? null : ValueOf(lines[i]);
     }
 
     private static (int Start, int End) FindSection(List<string> lines)
