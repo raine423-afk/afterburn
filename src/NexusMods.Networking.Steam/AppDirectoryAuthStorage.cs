@@ -7,7 +7,7 @@ namespace NexusMods.Networking.Steam;
 internal class AppDirectoryAuthStorage(IFileSystem fileSystem) : IAuthStorage
 {
     private readonly AbsolutePath _storagePath = fileSystem.GetKnownPath(KnownPath.LocalApplicationDataDirectory)
-                                                 / (fileSystem.OS.IsOSX ? "NexusMods_App" : "Afterburn")
+                                                 / "Afterburn" // Afterburn: never the official app's macOS folder
                                                  / "steam/auth";
     
     public async Task<(bool Success, byte[] Data)> TryLoad()

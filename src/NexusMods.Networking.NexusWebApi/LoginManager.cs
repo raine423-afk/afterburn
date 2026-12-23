@@ -91,6 +91,7 @@ public sealed class LoginManager : IDisposable, ILoginManager
                 .DistinctUntilChanged()
                 .SubscribeAwait(async (sessionId, cancellationToken) =>
                 {
+                    Interlocked.Increment(ref _generation);
                     _cachedUserInfo.Evict();
                     if (sessionId is null)
                     {
@@ -98,16 +99,31 @@ public sealed class LoginManager : IDisposable, ILoginManager
                         return;
                     }
 
-                    try
+                    // If Nexus Mods is busy or unreachable, keep trying with growing pauses (30 s up to 10 min)
+                    // instead of showing "signed out"; stop when it answers or the sign-in changes.
+                    var pause = TimeSpan.FromSeconds(30);
+                    for (var attempt = 1; !cancellationToken.IsCancellationRequested; attempt++)
                     {
-                        var userInfo = await Verify(cancellationToken);
-                        // Signed out (or in again) while that was running: don't show the old account.
-                        if (_tokens.Current?.SessionId != sessionId) return;
-                        _userInfo.OnNext(userInfo);
-                    }
-                    catch (Exception e)
-                    {
-                        _logger.LogWarning("Couldn't fetch the Nexus Mods account details yet ({Reason})", e.GetType().Name);
+                        try
+                        {
+                            var userInfo = await Verify(cancellationToken);
+                            // Signed out (or in again) while that was running: don't show the old account.
+                            if (_tokens.Current?.SessionId != sessionId) return;
+                            _userInfo.OnNext(userInfo);
+                            return;
+                        }
+                        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                        {
+                            return;
+                        }
+                        catch (Exception e)
+                        {
+                            _logger.LogWarning("Couldn't fetch the Nexus Mods account details yet (attempt {Attempt}: {Reason}); trying again in {Seconds} s",
+                                attempt, e.GetType().Name, (int)pause.TotalSeconds);
+                        }
+
+                        await Task.Delay(pause, cancellationToken);
+                        pause = TimeSpan.FromTicks(Math.Min(pause.Ticks * 2, TimeSpan.FromMinutes(10).Ticks));
                     }
                 }, awaitOperation: AwaitOperation.Switch, configureAwait: false);
         }
@@ -121,6 +137,10 @@ public sealed class LoginManager : IDisposable, ILoginManager
     /// </summary>
     private async Task VerifyApiKeyUntilItWorks()
     {
+        _ = ApiKeyStore.Read();
+        if (ApiKeyStore.LastError is { } storeProblem)
+            _logger.LogWarning("The personal API key's secure storage reported a problem: {Problem}", storeProblem);
+
         var pause = TimeSpan.FromSeconds(30);
         var maxPause = TimeSpan.FromMinutes(10);
         for (var attempt = 1; ; attempt++)
@@ -154,7 +174,12 @@ public sealed class LoginManager : IDisposable, ILoginManager
         }
     }
 
-    private readonly CachedObject<UserInfo> _cachedUserInfo = new(TimeSpan.FromHours(CacheExpiryHours));
+    // Not readonly: CachedObject is a mutable struct, and a readonly field would update a hidden copy (nothing cached).
+    private CachedObject<UserInfo> _cachedUserInfo = new(TimeSpan.FromHours(CacheExpiryHours));
+
+    // Afterburn: changes on every sign-in and sign-out. Account details fetched for an older sign-in are thrown away
+    // instead of being cached for the new one.
+    private int _generation;
     private readonly SemaphoreSlim _verifySemaphore = new(initialCount: 1, maxCount: 1);
     private readonly IConnection _conn;
 
@@ -167,10 +192,13 @@ public sealed class LoginManager : IDisposable, ILoginManager
         cachedValue = _cachedUserInfo.Get();
         if (cachedValue is not null) return cachedValue;
 
+        var generation = Volatile.Read(ref _generation);
         var isAuthenticated = await _msgFactory.IsAuthenticated();
         if (!isAuthenticated) return null;
 
         var userInfo = await _msgFactory.Verify(_nexusApiClient, cancellationToken);
+        // Signed out, or signed in as someone else, while that was running: don't keep it.
+        if (generation != Volatile.Read(ref _generation)) return null;
         _cachedUserInfo.Store(userInfo);
 
         if (userInfo is not null) await AddUserToDb(userInfo);
@@ -230,6 +258,8 @@ public sealed class LoginManager : IDisposable, ILoginManager
             return;
         }
 
+        LastSignInProblem = null;
+
         // A new attempt replaces any attempt still waiting.
         CancellationTokenSource attempt;
         lock (_attemptGate)
@@ -272,15 +302,23 @@ public sealed class LoginManager : IDisposable, ILoginManager
                     return;
                 }
 
-                var session = OAuthSession.FromReply(jwtToken, Guid.NewGuid(), _oauth.Client.ClientId, _time);
-                if (session is null)
-                {
-                    _logger.LogError("Nexus Mods sent an incomplete sign-in; not signed in");
-                    return;
-                }
+                // From here this attempt is finishing: a Cancel now has nothing left to stop.
+                _attempt = null;
+            }
 
-                if (!_tokens.TryStart(session, out var error))
-                    _logger.LogWarning("Signed in to Nexus Mods for this session only: the sign-in couldn't be saved securely ({Error})", error);
+            var session = OAuthSession.FromReply(jwtToken, Guid.NewGuid(), _oauth.Client.ClientId, _time);
+            if (session is null)
+            {
+                _logger.LogError("Nexus Mods sent an incomplete sign-in; not signed in");
+                LastSignInProblem = "Nexus Mods sent an incomplete sign-in. Try again.";
+                return;
+            }
+
+            // Saved outside the lock: the credential store can be slow (a keyring prompt) and must not block Cancel.
+            if (!_tokens.TryStart(session, out var error))
+            {
+                _logger.LogWarning("Signed in to Nexus Mods for this session only: the sign-in couldn't be saved securely ({Error})", error);
+                LastSignInProblem = $"You're signed in, but the sign-in couldn't be saved securely ({error}), so you'll need to sign in again next time Afterburn starts. It was not saved anywhere else.";
             }
         }
         finally
@@ -292,6 +330,9 @@ public sealed class LoginManager : IDisposable, ILoginManager
             attempt.Dispose();
         }
     }
+
+    /// <inheritdoc />
+    public string? LastSignInProblem { get; private set; }
 
     /// <summary>
     /// Afterburn: stops a login that is waiting for the browser, if there is one.
@@ -311,6 +352,7 @@ public sealed class LoginManager : IDisposable, ILoginManager
     public async Task Logout()
     {
         CancelLogin();
+        Interlocked.Increment(ref _generation);
         _cachedUserInfo.Evict();
 
         if (_msgFactory is ApiKeyMessageFactory)

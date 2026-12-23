@@ -54,6 +54,9 @@ public class ApiKeyMessageFactory : BaseHttpMessageFactory, IAuthenticatingMessa
     /// <param name="apiKey">The new API key set.</param>
     public ValueTask SetApiKey(string apiKey)
     {
+        if (!Services.SignsInWithPersonalApiKey)
+            throw new InvalidOperationException("This copy of Afterburn signs in with Nexus Mods (use Log in); personal API keys aren't used.");
+
         if (!ApiKeyStore.Save(apiKey, out var error))
             throw new InvalidOperationException($"The API key couldn't be saved securely in {CredentialStore.Default.Description}: {error}. It was not saved anywhere else.");
         return ValueTask.CompletedTask;

@@ -65,8 +65,13 @@ public sealed class OAuthTokenStore : IDisposable
     private readonly ICredentialStore _store;
     private readonly OAuthClientOptions _client;
     private readonly ILogger<OAuthTokenStore> _logger;
+    // _gate guards the current session and is only ever held briefly, so reading the sign-in (every request) never
+    // waits for the credential store. _writeGate makes each change (check, save, update) happen one at a time.
     private readonly object _gate = new();
+    private readonly object _writeGate = new();
+    private readonly object _announceGate = new();
     private readonly BehaviorSubject<OAuthSession?> _session;
+    private OAuthSession? _current;
 
     /// <summary>Constructor.</summary>
     public OAuthTokenStore(OAuthClientOptions client, ILogger<OAuthTokenStore> logger, ICredentialStore? store = null)
@@ -74,7 +79,8 @@ public sealed class OAuthTokenStore : IDisposable
         _client = client;
         _logger = logger;
         _store = store ?? CredentialStore.Default;
-        _session = new BehaviorSubject<OAuthSession?>(Load());
+        _current = Load();
+        _session = new BehaviorSubject<OAuthSession?>(_current);
     }
 
     /// <summary>The current session, or null when signed out.</summary>
@@ -82,7 +88,7 @@ public sealed class OAuthTokenStore : IDisposable
     {
         get
         {
-            lock (_gate) return _session.Value;
+            lock (_gate) return _current;
         }
     }
 
@@ -91,12 +97,8 @@ public sealed class OAuthTokenStore : IDisposable
 
     private OAuthSession? Load()
     {
-        if (!_client.IsConfigured)
-        {
-            // No client ID: nothing can have been issued to Afterburn. Remove anything left behind.
-            _store.TryDelete(CredentialName, out _);
-            return null;
-        }
+        // No client ID: nothing can have been issued to Afterburn, so nothing is read (or used).
+        if (!_client.IsConfigured) return null;
 
         if (!_store.TryRead(CredentialName, out var json, out var error))
         {
@@ -141,7 +143,8 @@ public sealed class OAuthTokenStore : IDisposable
     }
 
     /// <summary>
-    /// The client IDs an access token names (its client_id, azp and aud claims), if it is a JWT. The signature isn't
+    /// The client IDs an access token names (its client_id and azp claims), if it is a JWT. ("aud" isn't used: it
+    /// usually names the API, not the client.) The signature isn't
     /// checked here (Nexus Mods checks it on every request); this only stops a token issued to another app from being
     /// used.
     /// </summary>
@@ -155,7 +158,7 @@ public sealed class OAuthTokenStore : IDisposable
         {
             var payload = WebEncoders.Base64UrlDecode(parts[1]);
             using var document = JsonDocument.Parse(payload);
-            foreach (var claim in new[] { "client_id", "azp", "aud" })
+            foreach (var claim in new[] { "client_id", "azp" })
             {
                 if (!document.RootElement.TryGetProperty(claim, out var value)) continue;
                 if (value.ValueKind == JsonValueKind.String) result.Add(value.GetString()!);
@@ -186,12 +189,15 @@ public sealed class OAuthTokenStore : IDisposable
             return false;
         }
 
-        lock (_gate)
+        bool saved;
+        lock (_writeGate)
         {
-            var saved = Save(session, out error);
-            _session.OnNext(session);
-            return saved;
+            saved = Save(session, out error);
+            lock (_gate) _current = session;
         }
+
+        Announce();
+        return saved;
     }
 
     /// <summary>
@@ -200,17 +206,19 @@ public sealed class OAuthTokenStore : IDisposable
     /// </summary>
     public bool TryReplace(Guid expectedSessionId, OAuthSession refreshed)
     {
-        lock (_gate)
+        lock (_writeGate)
         {
-            var current = _session.Value;
+            var current = Current;
             if (current is null || current.SessionId != expectedSessionId || refreshed.SessionId != expectedSessionId) return false;
             if (!IsIssuedToAfterburn(refreshed)) return false;
 
             if (!Save(refreshed, out var error))
                 _logger.LogWarning("The refreshed Nexus Mods sign-in couldn't be saved to {Store}: {Error}. You'll need to sign in again next time", _store.Description, error);
-            _session.OnNext(refreshed);
-            return true;
+            lock (_gate) _current = refreshed;
         }
+
+        Announce();
+        return true;
     }
 
     /// <summary>
@@ -219,15 +227,32 @@ public sealed class OAuthTokenStore : IDisposable
     /// </summary>
     public OAuthSession? Clear(Guid? onlySessionId = null)
     {
-        lock (_gate)
+        OAuthSession? removed;
+        lock (_writeGate)
         {
-            var current = _session.Value;
-            if (onlySessionId is not null && current?.SessionId != onlySessionId) return null;
+            lock (_gate)
+            {
+                removed = _current;
+                if (onlySessionId is not null && removed?.SessionId != onlySessionId) return null;
+                // Forgotten here first, so no request uses it while the saved copy is being removed.
+                _current = null;
+            }
 
             if (!_store.TryDelete(CredentialName, out var error))
                 _logger.LogWarning("Couldn't remove the saved Nexus Mods sign-in from {Store}: {Error}", _store.Description, error);
-            _session.OnNext(null);
-            return current;
+        }
+
+        Announce();
+        return removed;
+    }
+
+    // Tells listeners about the change outside the state lock (so a listener can never deadlock with a sign-in or
+    // refresh), one at a time, and always with the newest session, so they can't see changes out of order.
+    private void Announce()
+    {
+        lock (_announceGate)
+        {
+            _session.OnNext(Current);
         }
     }
 

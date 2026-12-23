@@ -220,17 +220,22 @@ public sealed class SecretServiceCredentialStore : ICredentialStore
 
             using var process = Process.Start(start);
             if (process is null) return (-1, "", "");
+
+            // Read both outputs while it runs (so neither can fill up and stall it), and give up after 30 seconds
+            // (a locked keyring can sit waiting for a password prompt).
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEndAsync();
             if (stdin is not null) process.StandardInput.Write(stdin);
             process.StandardInput.Close();
-            var output = process.StandardOutput.ReadToEnd();
-            var error = process.StandardError.ReadToEnd();
+
             if (!process.WaitForExit(TimeSpan.FromSeconds(30)))
             {
-                try { process.Kill(); } catch { /* already gone */ }
-                return (-1, "", "timed out");
+                try { process.Kill(entireProcessTree: true); } catch { /* already gone */ }
+                return (-1, "", "the keyring didn't answer within 30 seconds (is it locked?)");
             }
 
-            return (process.ExitCode, output.TrimEnd('\n'), error);
+            process.WaitForExit();
+            return (process.ExitCode, output.Result.TrimEnd('\n'), error.Result);
         }
         catch
         {

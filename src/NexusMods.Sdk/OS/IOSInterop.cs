@@ -46,6 +46,12 @@ public interface IOSInterop
     ValueTask<FileSystemMount?> GetFileSystemMount(AbsolutePath path, CancellationToken cancellationToken = default);
 
     ValueTask RegisterUriSchemeHandler(string scheme, bool setAsDefaultHandler = true, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Afterburn: the program that opens <paramref name="scheme"/> links now, if it is another program (for example the
+    /// official Nexus Mods app or Vortex); null when no program does, or Afterburn itself does, or it can't be told.
+    /// </summary>
+    ValueTask<string?> GetOtherUriSchemeHandler(string scheme, CancellationToken cancellationToken = default) => ValueTask.FromResult<string?>(null);
 }
 
 /// <summary>

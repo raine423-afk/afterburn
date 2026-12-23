@@ -46,7 +46,7 @@ public class OAuth
 {
     // NOTE(erri120): The backend has a list of valid redirect URLs and client IDs.
     // We can't change these on our own.
-    internal const string OAuthRedirectUrl = "nxm://oauth/callback";
+    internal const string OAuthRedirectUrl = NexusMods.Sdk.AfterburnBrand.NexusOAuthRedirectUri;
 
     private readonly IJobMonitor _jobMonitor;
     private readonly ILogger<OAuth> _logger;
@@ -92,6 +92,18 @@ public class OAuth
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+
+        // Afterburn: Nexus Mods sends the user back with an nxm:// link, so Afterburn must open those links for the
+        // sign-in to finish. The user asked to sign in here, so take them now (another mod manager may have them).
+        try
+        {
+            await _os.RegisterUriSchemeHandler("nxm", cancellationToken: cancellationToken);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            _logger.LogWarning(e, "Couldn't make Afterburn open nxm:// links; signing in may not finish");
+        }
+
         var job = OAuthJob.Create(
             jobMonitor: _jobMonitor,
             idGenerator: _idGenerator,

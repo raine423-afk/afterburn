@@ -238,6 +238,8 @@ public class TopBarViewModel : AViewModel<ITopBarViewModel>, ITopBarViewModel
         {
             _logger.LogInformation("Signing in with Nexus Mods");
             await _loginManager.LoginAsync();
+            if (_loginManager.LastSignInProblem is { } problem)
+                _notificationService.ShowToast(problem, ToastNotificationVariant.Neutral, TimeSpan.FromSeconds(15));
             return;
         }
 

@@ -83,7 +83,11 @@ public class OAuth2MessageFactory : BaseHttpMessageFactory, IAuthenticatingMessa
                     }
 
                     // Only if it is still the same sign-in: a sign-out or new sign-in meanwhile wins.
-                    return _tokens.TryReplace(session.SessionId, refreshed) ? refreshed.AccessToken : _tokens.Current?.AccessToken;
+                    if (_tokens.TryReplace(session.SessionId, refreshed)) return refreshed.AccessToken;
+
+                    // Afterburn: the new tokens belong to a sign-in that has ended; end them at Nexus Mods too.
+                    _ = RevokeDiscardedAsync(refreshed);
+                    return _tokens.Current?.AccessToken;
                 }
                 case OAuthOutcome.Rejected:
                     _logger.LogWarning("Nexus Mods no longer accepts this sign-in ({Error}); signed out", result.ErrorCode);
@@ -97,6 +101,20 @@ public class OAuth2MessageFactory : BaseHttpMessageFactory, IAuthenticatingMessa
         finally
         {
             _refreshLock.Release();
+        }
+    }
+
+    private async Task RevokeDiscardedAsync(OAuthSession discarded)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await _auth.RevokeAsync(discarded.RefreshToken, "refresh_token", timeout.Token);
+            await _auth.RevokeAsync(discarded.AccessToken, "access_token", timeout.Token);
+        }
+        catch (Exception e)
+        {
+            _logger.LogDebug("Couldn't revoke tokens from a refresh that finished after sign-out ({Reason})", e.GetType().Name);
         }
     }
 
@@ -143,9 +161,14 @@ public class OAuth2MessageFactory : BaseHttpMessageFactory, IAuthenticatingMessa
             var res = await nexusApiNexusApiClient.GetOAuthUserInfo(cancellationToken: cancel);
             oAuthUserInfo = res.Data;
         }
+        catch (Exception e) when (IsTemporary(e))
+        {
+            // Afterburn: Nexus Mods is busy or unreachable. Still signed in; the caller tries again later.
+            throw;
+        }
         catch (Exception e)
         {
-            _logger.LogError(e, "Exception while fetching OAuth user info");
+            _logger.LogError("Nexus Mods didn't return the account details ({Reason})", e.GetType().Name);
             return null;
         }
 
@@ -157,6 +180,16 @@ public class OAuth2MessageFactory : BaseHttpMessageFactory, IAuthenticatingMessa
             AvatarUrl = oAuthUserInfo.Avatar,
         };
     }
+
+    // No connection, a timeout, a rate limit or a server problem.
+    private static bool IsTemporary(Exception e) => e switch
+    {
+        NexusSignInTemporarilyUnavailableException => true,
+        TaskCanceledException => true,
+        HttpRequestException { StatusCode: null } => true,
+        HttpRequestException { StatusCode: { } status } => (int)status == 429 || (int)status >= 500,
+        _ => false,
+    };
 
     /// <inheritdoc />
     public void Dispose() => _refreshLock.Dispose();

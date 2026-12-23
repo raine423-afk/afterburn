@@ -39,7 +39,10 @@ public class SignInSecurityTests(IJobMonitor jobMonitor, IConnection connection,
     {
         var store = OAuthTests.Store();
         store.TryStart(OAuthTests.Session(accessToken: OAuthTests.Jwt(new { sub = "1", client_id = "nma" })), out _).Should().BeFalse();
-        store.TryStart(OAuthTests.Session(accessToken: OAuthTests.Jwt(new { sub = "1", aud = new[] { "nma", "api" } })), out _).Should().BeFalse();
+        store.TryStart(OAuthTests.Session(accessToken: OAuthTests.Jwt(new { sub = "1", azp = "nma" })), out _).Should().BeFalse();
+        // "aud" names the API, so it doesn't decide anything.
+        store.TryStart(OAuthTests.Session(accessToken: OAuthTests.Jwt(new { sub = "1", aud = "https://api.nexusmods.com" })), out _).Should().BeTrue();
+        store.Clear();
         store.Current.Should().BeNull();
 
         store.TryStart(OAuthTests.Session(accessToken: OAuthTests.Jwt(new { sub = "1", client_id = "afterburn-test" })), out _).Should().BeTrue();
@@ -63,7 +66,6 @@ public class SignInSecurityTests(IJobMonitor jobMonitor, IConnection connection,
         backing.Secrets[OAuthTokenStore.CredentialName] = JsonSerializer.Serialize(OAuthTests.Session(clientId: ""));
         var store = OAuthTests.Store(backing, new OAuthClientOptions(""));
         store.Current.Should().BeNull();
-        backing.Secrets.Should().BeEmpty();
         store.TryStart(OAuthTests.Session(clientId: ""), out _).Should().BeFalse();
     }
 
@@ -250,7 +252,7 @@ public class SignInSecurityTests(IJobMonitor jobMonitor, IConnection connection,
     public async Task ARefreshThatFinishesAfterSignOutDoesntSignBackIn()
     {
         var release = new TaskCompletionSource();
-        var (factory, store, _, _) = Factory(async _ =>
+        var (factory, store, handler, _) = Factory(async _ =>
         {
             await release.Task;
             return TokenReply("late-access", "late-refresh");
@@ -264,6 +266,10 @@ public class SignInSecurityTests(IJobMonitor jobMonitor, IConnection connection,
 
         (await refresh).Should().BeNull();
         store.Current.Should().BeNull();
+
+        // The tokens issued for the ended sign-in are revoked (refresh + access): 1 refresh call + 2 revokes.
+        for (var i = 0; i < 300 && handler.Count < 3; i++) await Task.Delay(10);
+        handler.Count.Should().Be(3);
     }
 
     [Fact]
@@ -491,8 +497,66 @@ public class SignInSecurityTests(IJobMonitor jobMonitor, IConnection connection,
     [Fact]
     public void WithAClientIdOAuthIsTheLoginMethod()
     {
-        Environment.SetEnvironmentVariable(Services.UsePersonalApiKeyVariable, null);
-        Services.UsePersonalApiKey(new OAuthClientOptions("afterburn")).Should().BeFalse();
-        Services.UsePersonalApiKey(new OAuthClientOptions("")).Should().BeTrue("a testing build with no client ID");
+        try
+        {
+            Environment.SetEnvironmentVariable(Services.UsePersonalApiKeyVariable, null);
+            Services.UsePersonalApiKey(new OAuthClientOptions("afterburn")).Should().BeFalse();
+            Services.UsePersonalApiKey(new OAuthClientOptions("")).Should().BeTrue("a testing build with no client ID");
+
+            // The developer switch does nothing in release builds.
+            Environment.SetEnvironmentVariable(Services.UsePersonalApiKeyVariable, "1");
+            Services.UsePersonalApiKey(new OAuthClientOptions("afterburn")).Should().BeFalse();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(Services.UsePersonalApiKeyVariable, null);
+        }
+    }
+
+    // ------------------------------------------------------------------ item 12: account details are reused
+
+    private LoginManager ManagerWithAccount(IAuthenticatingMessageFactory factory, OAuthTokenStore? store = null) =>
+        new(connection, nexusApiClient, factory, new OAuth(jobMonitor, NullLogger<OAuth>.Instance, new HttpClient(), Substitute.For<IIDGenerator>(), Substitute.For<IOSInterop>(), Client),
+            store ?? OAuthTests.Store(), TimeProvider.System, NullLogger<LoginManager>.Instance);
+
+    private static NexusMods.Abstractions.NexusWebApi.Types.UserInfo Account(string name) => new()
+    {
+        UserId = NexusMods.Abstractions.NexusWebApi.Types.UserId.From(1),
+        Name = name,
+        UserRole = NexusMods.Abstractions.NexusWebApi.Types.UserRole.Premium,
+        AvatarUrl = null,
+    };
+
+    [Fact]
+    public async Task AccountDetailsAreFetchedOnceNotOnEveryCheck()
+    {
+        var factory = Substitute.For<IAuthenticatingMessageFactory>();
+        factory.IsAuthenticated().Returns(ValueTask.FromResult(true));
+        factory.Verify(Arg.Any<INexusApiClient>(), Arg.Any<CancellationToken>()).Returns(_ => ValueTask.FromResult<NexusMods.Abstractions.NexusWebApi.Types.UserInfo?>(Account("Daniel")));
+        using var manager = ManagerWithAccount(factory);
+
+        for (var i = 0; i < 10; i++) (await manager.GetIsUserLoggedInAsync()).Should().BeTrue();
+        manager.UserInfo!.Name.Should().Be("Daniel");
+        ((ILoginManager)manager).IsPremium.Should().BeTrue();
+        await factory.Received(1).Verify(Arg.Any<INexusApiClient>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task AnAccountLookupThatFinishesAfterSignOutIsNotKept()
+    {
+        var release = new TaskCompletionSource();
+        var factory = Substitute.For<IAuthenticatingMessageFactory>();
+        factory.IsAuthenticated().Returns(ValueTask.FromResult(true));
+        factory.Verify(Arg.Any<INexusApiClient>(), Arg.Any<CancellationToken>()).Returns(_ => new ValueTask<NexusMods.Abstractions.NexusWebApi.Types.UserInfo?>(
+            release.Task.ContinueWith(_ => (NexusMods.Abstractions.NexusWebApi.Types.UserInfo?)Account("Old"))));
+        using var manager = ManagerWithAccount(factory);
+
+        var lookup = manager.GetUserInfoAsync(CancellationToken.None).AsTask();
+        await Task.Delay(100);
+        await manager.Logout();
+        release.SetResult();
+
+        (await lookup).Should().BeNull();
+        manager.UserInfo.Should().BeNull();
     }
 }

@@ -23,10 +23,22 @@ public static class Services
 
     /// <summary>
     /// Afterburn: true when this copy signs in with a personal API key: when it has no OAuth client ID (testing builds),
-    /// or when a developer set <see cref="UsePersonalApiKeyVariable"/> to 1.
+    /// or when a developer set <see cref="UsePersonalApiKeyVariable"/> to 1 in a debug build (ignored in release builds).
     /// </summary>
     public static bool UsePersonalApiKey(OAuthClientOptions client) =>
-        !client.IsConfigured || Environment.GetEnvironmentVariable(UsePersonalApiKeyVariable) == "1";
+        !client.IsConfigured || (ClientConfig.OverridesAllowed && Environment.GetEnvironmentVariable(UsePersonalApiKeyVariable) == "1");
+
+    /// <summary>
+    /// Afterburn: the connection used for the token, refresh and revoke requests.
+    /// </summary>
+    internal static HttpClient CreateSignInHttpClient()
+    {
+        var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
+        http.DefaultRequestHeaders.UserAgent.Add(ApplicationConstants.UserAgent);
+        http.DefaultRequestHeaders.Add(BaseHttpMessageFactory.HeaderApplicationName, ApplicationConstants.UserAgent.ApplicationName);
+        http.DefaultRequestHeaders.Add(BaseHttpMessageFactory.HeaderApplicationVersion, ApplicationConstants.UserAgent.ApplicationVersion);
+        return http;
+    }
 
     /// <summary>
     /// Afterburn: true when this copy of Afterburn signs in with a personal API key rather than with Nexus Mods (OAuth).
@@ -42,7 +54,7 @@ public static class Services
 
         // Afterburn: with an OAuth client ID, signing in with Nexus Mods (OAuth) is the login method. A personal API key
         // is used only by builds that have no client ID yet (testing builds), or when a developer explicitly asks for
-        // it with AFTERBURN_USE_PERSONAL_API_KEY=1. A saved key never takes priority over OAuth.
+        // it with AFTERBURN_USE_PERSONAL_API_KEY=1 in a debug build. A saved key never takes priority over OAuth.
         apiKeyAuth ??= UsePersonalApiKey(OAuthClientOptions.Afterburn);
 
         if (apiKeyAuth!.Value)
@@ -54,6 +66,8 @@ public static class Services
         }
         else
         {
+            // Registered on its own too, so the nexus-api-key command can say that keys aren't used in this build.
+            collection.AddSingleton<ApiKeyMessageFactory>();
             collection
                 .AddSingleton<OAuth2MessageFactory>()
                 .AddSingleton<IHttpMessageFactory>(s => s.GetRequiredService<OAuth2MessageFactory>())
@@ -70,7 +84,9 @@ public static class Services
         collection.AddSingleton<OAuth>(s => new OAuth(
             s.GetRequiredService<NexusMods.Sdk.Jobs.IJobMonitor>(),
             s.GetRequiredService<ILogger<OAuth>>(),
-            s.GetRequiredService<HttpClient>(),
+            // Afterburn: sign-in requests get their own connection: no automatic retries (a retried token request
+            // could spend a one-time code or refresh token twice and sign the user out) and no redirects.
+            CreateSignInHttpClient(),
             s.GetRequiredService<IIDGenerator>(),
             s.GetRequiredService<IOSInterop>(),
             s.GetRequiredService<OAuthClientOptions>()));
@@ -124,7 +140,10 @@ public static class Services
                 httpClient.DefaultRequestHeaders.Add(BaseHttpMessageFactory.HeaderApplicationName, ApplicationConstants.UserAgent.ApplicationName);
                 httpClient.DefaultRequestHeaders.Add(BaseHttpMessageFactory.HeaderApplicationVersion, ApplicationConstants.UserAgent.ApplicationVersion);
                 // Afterburn: no sign-in here. NexusAuthenticationHandler adds the current one to each request.
-            }, builder => builder.AddHttpMessageHandler<NexusAuthenticationHandler>());
+            }, builder => builder
+                // The sign-in is added per request, and is never sent on to another site by a redirect.
+                .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false })
+                .AddHttpMessageHandler<NexusAuthenticationHandler>());
 
         return collection;
     }
