@@ -35,7 +35,7 @@ public class CliSettings() : ISettings
         var directory = fs.OS.MatchPlatform(
             () => fs.GetKnownPath(KnownPath.LocalApplicationDataDirectory).Combine("Afterburn"),
             () => fs.GetKnownPath(KnownPath.XDG_RUNTIME_DIR),
-            () => fs.GetKnownPath(KnownPath.ApplicationDataDirectory).Combine("NexusMods_App")
+            () => fs.GetKnownPath(KnownPath.ApplicationDataDirectory).Combine("Afterburn") // Afterburn: not the official app's folder
         );
 
         return new CliSettings

@@ -2,7 +2,7 @@
 <component type="desktop-application">
     <!-- See https://www.freedesktop.org/software/appstream/docs/chap-Metadata.html#spec-component-filespec -->
 
-    <id>com.nexusmods.app</id>
+    <id>io.github.raine423afk.Afterburn</id>
     <metadata_license>CC0-1.0</metadata_license>
     <project_license>GPL-3.0-only</project_license>
 
@@ -22,7 +22,7 @@
         <color type="primary" scheme_preference="dark">#1d1d21</color>
     </branding>
 
-    <launchable type="desktop-id">com.nexusmods.app.desktop</launchable>
+    <launchable type="desktop-id">io.github.raine423afk.Afterburn.desktop</launchable>
 
     <url type="homepage">https://github.com/raine423-afk/afterburn</url>
     <url type="bugtracker">https://github.com/raine423-afk/afterburn/issues</url>

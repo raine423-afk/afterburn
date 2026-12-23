@@ -33,8 +33,8 @@ public partial class WelcomeOverlayView : ReactiveUserControl<IWelcomeOverlayVie
             this.WhenAnyValue(view => view.ViewModel!.IsLoggedIn.Value)
                 .Subscribe(isLoggedIn =>
                 {
-                    // Afterburn: Nexus Mods login is unavailable until Afterburn is approved; use the API key button in the top bar.
-                    ButtonLogIn.IsVisible = false;
+                    // Afterburn: sign in with Nexus Mods here; testing builds use the API key button in the top bar instead.
+                    ButtonLogIn.IsVisible = !isLoggedIn && !NexusMods.Networking.NexusWebApi.Services.SignsInWithPersonalApiKey;
                     ButtonLogOut.IsVisible = isLoggedIn;
                     ButtonClose.Text = isLoggedIn ? "Close" : "Guest";
                 })

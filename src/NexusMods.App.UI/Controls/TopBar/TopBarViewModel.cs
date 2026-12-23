@@ -232,11 +232,20 @@ public class TopBarViewModel : AViewModel<ITopBarViewModel>, ITopBarViewModel
 
     private async Task Login()
     {
-        // Afterburn: until Nexus Mods approves Afterburn, the Nexus Mods login (OAuth) is not used. Logging in works
-        // with the user's personal API key. It used to be read silently from the clipboard, so a wrong clipboard just
-        // showed a toast that was easy to miss. Now a dialog asks for the key (filled in from the clipboard when it
-        // looks like one), says clearly what went wrong, and offers to restart Afterburn so the login takes effect.
-        _logger.LogInformation("Logging in with a personal API key");
+        // Afterburn: signing in with Nexus Mods (OAuth, in the browser) is the normal login. Only copies of Afterburn
+        // without an OAuth client ID (testing builds), or a developer who explicitly asked for it, use a personal API key.
+        if (!NexusMods.Networking.NexusWebApi.Services.SignsInWithPersonalApiKey)
+        {
+            _logger.LogInformation("Signing in with Nexus Mods");
+            await _loginManager.LoginAsync();
+            if (_loginManager.LastSignInProblem is { } problem)
+                _notificationService.ShowToast(problem, ToastNotificationVariant.Neutral, TimeSpan.FromSeconds(15));
+            return;
+        }
+
+        // Testing builds: a dialog asks for the personal API key (filled in from the clipboard when it looks like one),
+        // says clearly what went wrong, and offers to restart Afterburn so the login takes effect.
+        _logger.LogInformation("Logging in with a personal API key (testing build)");
         string? clipboard = null;
         try { clipboard = await _avaloniaInterop.GetClipboardTextAsync(); } catch { /* ignore */ }
         // Only pre-fill something that looks like an API key, so other things on the clipboard (passwords, links)
@@ -246,7 +255,7 @@ public class TopBarViewModel : AViewModel<ITopBarViewModel>, ITopBarViewModel
             ? trimmed
             : string.Empty;
 
-        var message = "Paste your Personal API Key from nexusmods.com/users/myaccount?tab=api (scroll to the bottom, \"Personal API Key\").";
+        var message = "This is a testing build of Afterburn, which can't sign in with Nexus Mods yet. For your own testing, paste your Personal API Key from nexusmods.com/users/myaccount?tab=api (scroll to the bottom, \"Personal API Key\"). It is kept encrypted for your user.";
         while (true)
         {
             var dialog = DialogFactory.CreateStandardDialog(

@@ -184,11 +184,11 @@
 
                     <!-- login button -->
                     <controls:StandardButton x:Name="LoginButton"
-                                             Text="Log in with API key"
+                                             Text="Log in"
                                              Type="Primary"
                                              Fill="Strong"
                                              Size="Small"
-                                             ToolTip.Tip="Until Nexus Mods approves Afterburn: copy your Personal API Key from nexusmods.com/users/myaccount?tab=api, then click here." />
+                                             ToolTip.Tip="Sign in with your Nexus Mods account in your browser." />
 
                     <!-- avatar button -->
                     <controls:StandardButton x:Name="AvatarMenuItemButton"

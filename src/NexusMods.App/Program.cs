@@ -37,10 +37,6 @@ public class Program
 {
     private static ILogger<Program> _logger = default!;
 
-    /// <summary>
-    /// Afterburn keeps its data in %LOCALAPPDATA%\Afterburn. If an older "NexusMods.App" data folder exists and no Afterburn
-    /// folder does yet, it is renamed (instant, same drive) so no library or settings are lost.
-    /// </summary>
     // Saved settings may contain the old folder's full path; point them at the new folder.
     private static void FixMovedPaths(string newDir, string oldDir)
     {
@@ -68,7 +64,8 @@ public class Program
     /// <summary>
     /// Afterburn 1.0.x still read and wrote its settings in %LOCALAPPDATA%\NexusMods.App\Configs. From 1.1 they live in
     /// %LOCALAPPDATA%\Afterburn\Configs. On first start, copy each old settings file across (newest wins), once. The old
-    /// folder is left alone so nothing else that uses it breaks.
+    /// folder is only read, never changed, so an official Nexus Mods app that uses it keeps working. Only settings
+    /// files are copied: anything that could hold a sign-in (tokens, keys, credentials) is skipped.
     /// </summary>
     private static void MigrateLegacyConfigs(string oldDir, string newDir)
     {
@@ -84,6 +81,7 @@ public class Program
             {
                 try
                 {
+                    if (!IsSafeSettingsFile(source)) continue;
                     var target = System.IO.Path.Combine(newConfigs, System.IO.Path.GetRelativePath(oldConfigs, source));
                     var targetInfo = new System.IO.FileInfo(target);
                     if (targetInfo.Exists && targetInfo.LastWriteTimeUtc >= System.IO.File.GetLastWriteTimeUtc(source)) continue;
@@ -99,6 +97,18 @@ public class Program
         catch { /* not critical: Afterburn starts with default settings */ }
     }
 
+    /// <summary>
+    /// Afterburn: only plain settings files (.json) are copied from the official app's folder, and never one whose name
+    /// suggests it holds a sign-in.
+    /// </summary>
+    internal static bool IsSafeSettingsFile(string path)
+    {
+        var name = System.IO.Path.GetFileName(path);
+        if (!name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) return false;
+        string[] sensitive = ["token", "oauth", "auth", "credential", "secret", "apikey", "api-key", "api_key", "login", "session", "password"];
+        return !sensitive.Any(word => name.Contains(word, StringComparison.OrdinalIgnoreCase));
+    }
+
     private static void MigrateLegacyDataFolder()
     {
         try
@@ -108,12 +118,10 @@ public class Program
             var oldDir = System.IO.Path.Combine(root, "NexusMods.App");
             var newDir = System.IO.Path.Combine(root, "Afterburn");
             try { var lf = System.IO.Path.Combine(newDir, "Configs", "NexusMods.CrossPlatform.LoggingSettings.json"); if (System.IO.File.Exists(lf)) { var lt = System.IO.File.ReadAllText(lf); var ln = lt.Replace("NexusMods.App/Logs", "Afterburn/Logs"); if (ln != lt) System.IO.File.WriteAllText(lf, ln); } } catch { /* not critical */ }
-            if (System.IO.Directory.Exists(oldDir) && !System.IO.Directory.Exists(newDir))
-            {
-                System.IO.Directory.Move(oldDir, newDir);
-                FixMovedPaths(newDir, oldDir);
-            }
 
+            // Afterburn: the official Nexus Mods app's data folder is never moved, renamed or changed, and its database
+            // (which can hold that app's sign-in) is never copied. Afterburn always starts with its own data folder;
+            // only settings are copied, below.
             MigrateLegacyConfigs(oldDir, newDir);
         }
         catch
@@ -468,7 +476,7 @@ public class Program
         {
             if (startupMode.RunAsMain)
             {
-                LogMessages.StartingProcess(_logger, Environment.ProcessPath, Environment.ProcessId, args);
+                LogMessages.StartingProcess(_logger, Environment.ProcessPath, Environment.ProcessId, NexusMods.Sdk.LogRedactor.DescribeArguments(args));
                 
                 if (startupMode.ShowUI)
                 {
@@ -738,7 +746,9 @@ public class Program
         var fs = FileSystem.Shared;
         var config = new NLog.Config.LoggingConfiguration();
 
-        const string defaultLayout = "${processtime} [${level:uppercase=true}] (${logger}) ${message:withexception=true}";
+        // Afterburn: every line goes through the redactor (see RedactLayoutRenderer) before it is written.
+        RedactLayoutRenderer.Register();
+        const string defaultLayout = "${processtime} [${level:uppercase=true}] (${logger}) ${redact:inner=${message:withexception=true}}";
         const string defaultHeader = "############ Afterburn log file - ${longdate} ############";
 
         FileTarget fileTarget;
@@ -768,7 +778,7 @@ public class Program
         {
             var consoleTarget = new ConsoleTarget("console")
             {
-                Layout = "${processtime} [${level:uppercase=true}] ${message:withexception=true}",
+                Layout = "${processtime} [${level:uppercase=true}] ${redact:inner=${message:withexception=true}}",
             };
             config.AddRuleForAllLevels(consoleTarget);
         }

@@ -26,4 +26,14 @@ public class BaseHttpMessageFactory : IHttpMessageFactory
 
     /// <inheritdoc/>
     public virtual ValueTask<bool> IsAuthenticated() => ValueTask.FromResult(false);
+
+    /// <summary>
+    /// Afterburn: adds the current sign-in to a request just before it is sent (used for GraphQL), removing any it
+    /// already carries. Adds nothing when signed out.
+    /// </summary>
+    public virtual ValueTask AuthenticateAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        request.Headers.Authorization = null;
+        return ValueTask.CompletedTask;
+    }
 }

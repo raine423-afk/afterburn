@@ -14,6 +14,7 @@ public class ObservableLoggingTarget : Target, IObservableExceptionSource
     protected override void Write(LogEventInfo logEvent)
     {
         if (logEvent.Level == LogLevel.Error || logEvent.Level == LogLevel.Fatal)
-            _exceptions.OnNext(new LogMessage(logEvent.Exception, logEvent.FormattedMessage));
+            // Afterburn: shown in the app and can be copied into reports, so redacted like the log file.
+            _exceptions.OnNext(new LogMessage(logEvent.Exception, NexusMods.Sdk.LogRedactor.Redact(logEvent.FormattedMessage)));
     }
 }

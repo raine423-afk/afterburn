@@ -197,7 +197,7 @@ public class CommandLineConfigurator
             return 1;
         }
 
-        if (_logger.IsEnabled(LogLevel.Debug)) _logger.LogDebug("Received command `{Command}`", string.Join(" ", args));
+        if (_logger.IsEnabled(LogLevel.Debug)) _logger.LogDebug("Received command `{Command}`", NexusMods.Sdk.LogRedactor.DescribeArguments(args));
 
         var parser = new CommandLineBuilder(_rootCommand)
             .UseHelp()

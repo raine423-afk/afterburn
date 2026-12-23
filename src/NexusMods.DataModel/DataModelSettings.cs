@@ -106,7 +106,8 @@ public record DataModelSettings : ISettings
         );
 
         // NOTE: OSX ".App" is apparently special, using _ instead of . to prevent weirdness
-        baseDirectoryName = os.IsOSX ? "NexusMods_App" : "Afterburn";
+        // Afterburn: its own folder on every OS (macOS used the official app's "NexusMods_App" folder, and with it that app's database).
+        baseDirectoryName = "Afterburn";
         return baseKnownPath;
     }
 }

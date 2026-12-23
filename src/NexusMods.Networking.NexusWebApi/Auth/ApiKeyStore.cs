@@ -4,12 +4,14 @@ using System.Text;
 namespace NexusMods.Networking.NexusWebApi.Auth;
 
 /// <summary>
-/// Afterburn: keeps the personal Nexus Mods API key out of environment variables.
+/// Afterburn: keeps the personal Nexus Mods API key out of environment variables and out of the database.
 /// <para>
 /// A user environment variable can be read by every program the user runs, and every program Afterburn starts
-/// (the game, mod tools) inherits it. Instead the key is stored encrypted for the current Windows user (DPAPI) in
-/// %LOCALAPPDATA%\AfterburnData\nexus-api-key.bin. A key still found in NEXUS_API_KEY is imported into that file,
-/// and is removed from Afterburn's own environment so programs it starts don't receive it.
+/// (the game, mod tools) inherits it. Instead the key is kept in the operating system's credential store (see
+/// <see cref="CredentialStore"/>): encrypted for the current Windows user (DPAPI) on Windows, the desktop keyring on
+/// Linux. A key still found in NEXUS_API_KEY is imported into that store, and is removed from Afterburn's own
+/// environment so programs it starts don't receive it. If the key can't be stored securely, saving fails and says
+/// why; it is never written anywhere less safe.
 /// </para>
 /// </summary>
 public static class ApiKeyStore
@@ -17,19 +19,15 @@ public static class ApiKeyStore
     /// <summary>The environment variable older setups used for the key.</summary>
     public const string EnvironmentVariable = "NEXUS_API_KEY";
 
-    // Must match the entropy used by the Afterburn helper scripts that migrate an existing key.
-    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("Afterburn.NexusApiKey.v1");
+    /// <summary>Name of the secret in the credential store (also the old Windows file name, so saved keys keep working).</summary>
+    public const string CredentialName = "nexus-api-key";
 
     private static readonly object Gate = new();
     private static bool _loaded;
     private static string? _cached;
 
-    /// <summary>Folder that holds the encrypted key (outside the install folder, so updates never remove it).</summary>
-    public static string StorageFolder => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AfterburnData");
-
-    /// <summary>Full path of the encrypted key file.</summary>
-    public static string KeyFilePath => Path.Combine(StorageFolder, "nexus-api-key.bin");
+    /// <summary>The last problem reading or saving the key, for messages; null when there was none.</summary>
+    public static string? LastError { get; private set; }
 
     /// <summary>
     /// Returns the API key, or null if none is configured.
@@ -45,17 +43,68 @@ public static class ApiKeyStore
             if (fromEnvironment is null && OperatingSystem.IsWindows())
                 fromEnvironment = Clean(Environment.GetEnvironmentVariable(EnvironmentVariable, EnvironmentVariableTarget.User));
 
-            var fromFile = TryReadFile();
+            var fromStore = TryReadStore() ?? MigrateLegacyUnixFile();
 
-            if (fromEnvironment is not null && !string.Equals(fromEnvironment, fromFile, StringComparison.Ordinal))
-                TryWriteFile(fromEnvironment);
+            if (fromEnvironment is not null && !string.Equals(fromEnvironment, fromStore, StringComparison.Ordinal))
+                TryWriteStore(fromEnvironment);
 
-            _cached = fromEnvironment ?? fromFile;
+            _cached = fromEnvironment ?? fromStore;
 
             // Programs started by Afterburn inherit its environment; make sure they never see the key.
             try { Environment.SetEnvironmentVariable(EnvironmentVariable, null); } catch { /* best effort */ }
 
             return _cached;
+        }
+    }
+
+    /// <summary>
+    /// Afterburn: signs out in personal-key mode. Removes the saved key from the credential store and from this
+    /// session, so no further request carries it. Returns false with a reason if the saved copy couldn't be removed
+    /// (the key is still forgotten for this session).
+    /// </summary>
+    public static bool Delete(out string? error)
+    {
+        lock (Gate)
+        {
+            _loaded = true;
+            _cached = null;
+            try { Environment.SetEnvironmentVariable(EnvironmentVariable, null); } catch { /* best effort */ }
+
+            var ok = CredentialStore.Default.TryDelete(CredentialName, out error);
+            try
+            {
+                if (File.Exists(LegacyUnixKeyFilePath)) File.Delete(LegacyUnixKeyFilePath);
+            }
+            catch (Exception e)
+            {
+                ok = false;
+                error ??= e.Message;
+            }
+
+            if (OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable(EnvironmentVariable, EnvironmentVariableTarget.User) is not null)
+            {
+                // A key still set in the user's environment would come straight back on the next start.
+                try { Environment.SetEnvironmentVariable(EnvironmentVariable, null, EnvironmentVariableTarget.User); }
+                catch (Exception e)
+                {
+                    ok = false;
+                    error ??= "the NEXUS_API_KEY environment variable couldn't be removed: " + e.Message;
+                }
+            }
+
+            LastError = ok ? null : error;
+            return ok;
+        }
+    }
+
+    /// <summary>Forgets the cached key, so the next <see cref="Read"/> reads the store again. For tests.</summary>
+    internal static void ResetForTests()
+    {
+        lock (Gate)
+        {
+            _loaded = false;
+            _cached = null;
+            LastError = null;
         }
     }
 
@@ -107,10 +156,8 @@ public static class ApiKeyStore
             return (false, "Couldn't reach Nexus Mods to check the key. Check your internet connection and try again.");
         }
 
-        if (!TryWriteFile(key))
-            return (false, OperatingSystem.IsWindows()
-                ? "The key is valid, but Afterburn couldn't save it. Check that your Windows user can write to %LOCALAPPDATA%\\AfterburnData."
-                : "The key is valid, but Afterburn couldn't save it. Check that you can write to ~/.local/share/Afterburn.");
+        if (!TryWriteStore(key))
+            return (false, $"The key is valid, but Afterburn couldn't save it securely in {CredentialStore.Default.Description} ({LastError}). It was not saved anywhere else.");
 
         lock (Gate)
         {
@@ -122,25 +169,38 @@ public static class ApiKeyStore
     }
 
     /// <summary>
-    /// Afterburn: saves a key (encrypted for this Windows user) without checking it with Nexus Mods. Used by the
-    /// set-api-key command, so the key is never written to the database in plain text.
+    /// Afterburn: saves a key in the credential store without checking it with Nexus Mods (the set-api-key command).
+    /// Returns false with a reason if it couldn't be stored securely; it is then not stored anywhere.
     /// </summary>
-    public static bool Save(string key)
+    public static bool Save(string key, out string? error)
     {
         var clean = Clean(key);
-        if (clean is null || !TryWriteFile(clean)) return false;
+        if (clean is null)
+        {
+            error = "the key is empty";
+            return false;
+        }
+
+        if (!TryWriteStore(clean))
+        {
+            error = LastError;
+            return false;
+        }
+
         lock (Gate)
         {
             _loaded = true;
             _cached = clean;
         }
+
+        error = null;
         return true;
     }
 
     private static (bool Success, string Message) SaveUnchecked(string key, string message)
     {
-        if (!TryWriteFile(key))
-            return (false, "Nexus Mods is busy right now and Afterburn couldn't save the key either. Try again in a few minutes.");
+        if (!TryWriteStore(key))
+            return (false, $"Nexus Mods is busy right now, and Afterburn couldn't save the key securely in {CredentialStore.Default.Description} either ({LastError}). It was not saved anywhere else. Try again in a few minutes.");
         lock (Gate)
         {
             _loaded = true;
@@ -149,154 +209,46 @@ public static class ApiKeyStore
         return (true, message);
     }
 
-    // Afterburn: on Linux / Steam Deck there is no DPAPI. The key is kept in a file only the current user can read
-    // (mode 600, in a mode 700 folder), the same way other Linux apps keep tokens.
-    private static string UnixKeyFolder => Path.Combine(
-        Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } xdg ? xdg : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share"),
-        "Afterburn");
-
-    private static string UnixKeyFilePath => Path.Combine(UnixKeyFolder, "nexus-api-key");
-
-    private static string? TryReadFile()
+    private static string? TryReadStore()
     {
-        if (!OperatingSystem.IsWindows())
+        if (CredentialStore.Default.TryRead(CredentialName, out var secret, out var error)) return Clean(secret);
+        LastError = error;
+        return null;
+    }
+
+    private static bool TryWriteStore(string key)
+    {
+        if (CredentialStore.Default.TryWrite(CredentialName, key, out var error))
         {
-            try
-            {
-                if (!File.Exists(UnixKeyFilePath)) return null;
-                return Clean(File.ReadAllText(UnixKeyFilePath));
-            }
-            catch
-            {
-                return null;
-            }
+            LastError = null;
+            return true;
         }
 
+        LastError = error;
+        return false;
+    }
+
+    // Afterburn 1.4 and older kept the key on Linux in a file only the user could read. Move it into the desktop
+    // keyring; if there is no keyring, it keeps working from that file (it is not copied anywhere else) and a
+    // warning says so.
+    private static string LegacyUnixKeyFilePath => Path.Combine(
+        Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } xdg ? xdg : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share"),
+        "Afterburn", "nexus-api-key");
+
+    private static string? MigrateLegacyUnixFile()
+    {
+        if (OperatingSystem.IsWindows()) return null;
         try
         {
-            if (!File.Exists(KeyFilePath)) return null;
-            var plain = Unprotect(File.ReadAllBytes(KeyFilePath));
-            return plain is null ? null : Clean(Encoding.UTF8.GetString(plain));
+            if (!File.Exists(LegacyUnixKeyFilePath)) return null;
+            var key = Clean(File.ReadAllText(LegacyUnixKeyFilePath));
+            if (key is null) return null;
+            if (TryWriteStore(key)) File.Delete(LegacyUnixKeyFilePath);
+            return key;
         }
         catch
         {
             return null;
-        }
-    }
-
-    private static bool TryWriteFile(string key)
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            try
-            {
-                Directory.CreateDirectory(UnixKeyFolder);
-                File.SetUnixFileMode(UnixKeyFolder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-                var tmp = UnixKeyFilePath + ".tmp";
-                // Create the file with owner-only permissions before any secret is written to it.
-                using (var stream = new FileStream(tmp, new FileStreamOptions
-                       {
-                           Mode = FileMode.Create,
-                           Access = FileAccess.Write,
-                           UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
-                       }))
-                using (var writer = new StreamWriter(stream))
-                {
-                    writer.Write(key);
-                }
-                File.Move(tmp, UnixKeyFilePath, overwrite: true);
-                return true;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        try
-        {
-            var encrypted = Protect(Encoding.UTF8.GetBytes(key));
-            if (encrypted is null) return false;
-            Directory.CreateDirectory(StorageFolder);
-            var tmp = KeyFilePath + ".tmp";
-            File.WriteAllBytes(tmp, encrypted);
-            File.Move(tmp, KeyFilePath, overwrite: true);
-            return true;
-        }
-        catch
-        {
-            // Not fatal: the key is still used for this session.
-            return false;
-        }
-    }
-
-    // ------------------------------------------------------------------ DPAPI (current user)
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct DataBlob
-    {
-        public int Size;
-        public IntPtr Data;
-    }
-
-    private const int CryptProtectUiForbidden = 0x1;
-
-    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern bool CryptProtectData(ref DataBlob dataIn, string? description, ref DataBlob entropy,
-        IntPtr reserved, IntPtr prompt, int flags, ref DataBlob dataOut);
-
-    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern bool CryptUnprotectData(ref DataBlob dataIn, IntPtr description, ref DataBlob entropy,
-        IntPtr reserved, IntPtr prompt, int flags, ref DataBlob dataOut);
-
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr LocalFree(IntPtr memory);
-
-    private static byte[]? Protect(byte[] data) => Transform(data, protect: true);
-
-    private static byte[]? Unprotect(byte[] data) => Transform(data, protect: false);
-
-    private static byte[]? Transform(byte[] data, bool protect)
-    {
-        if (!OperatingSystem.IsWindows()) return null;
-
-        var input = new DataBlob();
-        var entropy = new DataBlob();
-        var output = new DataBlob();
-        try
-        {
-            input.Size = data.Length;
-            input.Data = Marshal.AllocHGlobal(Math.Max(1, data.Length));
-            Marshal.Copy(data, 0, input.Data, data.Length);
-
-            entropy.Size = Entropy.Length;
-            entropy.Data = Marshal.AllocHGlobal(Entropy.Length);
-            Marshal.Copy(Entropy, 0, entropy.Data, Entropy.Length);
-
-            var ok = protect
-                ? CryptProtectData(ref input, "Afterburn Nexus Mods API key", ref entropy, IntPtr.Zero, IntPtr.Zero, CryptProtectUiForbidden, ref output)
-                : CryptUnprotectData(ref input, IntPtr.Zero, ref entropy, IntPtr.Zero, IntPtr.Zero, CryptProtectUiForbidden, ref output);
-            if (!ok || output.Data == IntPtr.Zero) return null;
-
-            var result = new byte[output.Size];
-            Marshal.Copy(output.Data, result, 0, output.Size);
-            return result;
-        }
-        finally
-        {
-            if (input.Data != IntPtr.Zero)
-            {
-                // Don't leave the plain key lying around in freed memory.
-                Marshal.Copy(new byte[input.Size], 0, input.Data, input.Size);
-                Marshal.FreeHGlobal(input.Data);
-            }
-            if (entropy.Data != IntPtr.Zero) Marshal.FreeHGlobal(entropy.Data);
-            if (output.Data != IntPtr.Zero)
-            {
-                // Don't leave the decrypted key lying around in memory Windows allocated for us.
-                Marshal.Copy(new byte[output.Size], 0, output.Data, output.Size);
-                LocalFree(output.Data);
-            }
         }
     }
 }

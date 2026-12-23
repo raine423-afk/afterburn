@@ -8,7 +8,7 @@ namespace NexusMods.Backend.OS;
 
 internal partial class LinuxInterop
 {
-    private const string ApplicationId = "com.nexusmods.app";
+    private const string ApplicationId = "io.github.raine423afk.Afterburn";
     private const string DesktopFile = $"{ApplicationId}.desktop";
     private const string DesktopFileResourceName = $"NexusMods.Backend.{DesktopFile}";
     private const string ExecuteParameterPlaceholder = "${INSTALL_EXEC}";
@@ -55,6 +55,40 @@ internal partial class LinuxInterop
             {
                 _logger.LogError(e, "Exception while setting the default handler for `{Scheme}`, see the process logs for more details", scheme);
             }
+        }
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<string?> GetOtherUriSchemeHandler(string scheme, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var start = new System.Diagnostics.ProcessStartInfo("xdg-mime")
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+            };
+            start.ArgumentList.Add("query");
+            start.ArgumentList.Add("default");
+            start.ArgumentList.Add("x-scheme-handler/" + scheme);
+            using var process = System.Diagnostics.Process.Start(start);
+            if (process is null) return null;
+
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            var output = process.StandardOutput.ReadToEndAsync(timeout.Token);
+            var errors = process.StandardError.ReadToEndAsync(timeout.Token);
+            await process.WaitForExitAsync(timeout.Token);
+            var handler = (await output).Trim();
+            _ = await errors;
+
+            return handler.Length == 0 || handler == DesktopFile ? null : handler;
+        }
+        catch (Exception e)
+        {
+            _logger.LogDebug(e, "Couldn't check which program opens `{Scheme}` links", scheme);
+            return null;
         }
     }
 

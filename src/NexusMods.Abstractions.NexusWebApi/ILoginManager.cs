@@ -84,4 +84,15 @@ public interface ILoginManager
     /// <param name="triggerObservable">Observable that triggers refresh when true</param>
     /// <returns>IDisposable to stop the refresh subscription</returns>
     IDisposable RefreshOnObservable(Observable<bool> triggerObservable);
+
+    /// <summary>
+    /// Afterburn: stops a sign-in that is waiting for the browser. Anything that still arrives for it is discarded.
+    /// </summary>
+    void CancelLogin() { }
+
+    /// <summary>
+    /// Afterburn: a problem with the last sign-in the user should be told about (for example it couldn't be saved
+    /// securely); null when there was none.
+    /// </summary>
+    string? LastSignInProblem => null;
 }

@@ -22,4 +22,10 @@ public interface IHttpMessageFactory
     /// Returns true if the user is authenticated [has a saved or set API key]; else false.
     /// </summary>
     public ValueTask<bool> IsAuthenticated();
+
+    /// <summary>
+    /// Afterburn: adds the current sign-in to a request just before it is sent, removing any it already carries.
+    /// Adds nothing when signed out.
+    /// </summary>
+    public ValueTask AuthenticateAsync(HttpRequestMessage request, CancellationToken cancellationToken);
 }

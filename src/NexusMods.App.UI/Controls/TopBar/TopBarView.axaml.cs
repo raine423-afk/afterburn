@@ -59,6 +59,13 @@ public partial class TopBarView : ReactiveUserControl<ITopBarViewModel>
                 this.BindCommand(ViewModel, vm => vm.LoginCommand, view => view.LoginButton)
                     .DisposeWith(d);
 
+                // Afterburn: testing builds (no OAuth client ID yet) sign in with a personal API key instead.
+                if (NexusMods.Networking.NexusWebApi.Services.SignsInWithPersonalApiKey)
+                {
+                    LoginButton.Text = "Log in with API key";
+                    ToolTip.SetTip(LoginButton, "Testing build: copy your Personal API Key from nexusmods.com/users/myaccount?tab=api, then click here.");
+                }
+
                 this.OneWayBind(ViewModel, vm => vm.Avatar, view => view.AvatarUnifiedIcon.Value,
                         avatar => new IconValue(new AvaloniaImage(avatar))
                     )

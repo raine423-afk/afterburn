@@ -130,10 +130,8 @@ public class MainWindowViewModel : AViewModel<IMainWindowViewModel>, IMainWindow
                 .BindTo(_windowManager, manager => manager.ActiveWindow)
                 .DisposeWith(d);
             
-            // Enable automatic UserInfo refresh when window gains focus
-            loginManager.RefreshOnObservable(
-                this.WhenAnyValue(vm => vm.IsActive).ToObservable()
-            ).DisposeWith(d);
+            // Afterburn: account details are no longer re-fetched every time the window gains focus (Nexus Mods asked
+            // for fewer repeated requests); they are fetched at sign-in and start-up.
             
             overlayController.WhenAnyValue(oc => oc.CurrentOverlay)
                 .BindTo(this, vm => vm.CurrentOverlay)

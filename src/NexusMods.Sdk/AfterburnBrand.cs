@@ -19,6 +19,12 @@ public static class AfterburnBrand
     /// </summary>
     public const string NexusOAuthClientId = "";
 
+    /// <summary>
+    /// The OAuth redirect URI registered for Afterburn's client ID. Nexus Mods decides it when the client is
+    /// registered; "nxm://oauth/callback" is the format Nexus Mods uses for desktop apps.
+    /// </summary>
+    public const string NexusOAuthRedirectUri = "nxm://oauth/callback";
+
     /// <summary>GitHub owner of the Afterburn repository. Update after creating the repo.</summary>
     public const string GitHubOwner = "raine423-afk";
 
