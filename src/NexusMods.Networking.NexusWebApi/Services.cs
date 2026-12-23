@@ -10,6 +10,7 @@ using NexusMods.Networking.NexusWebApi.UpdateFilters;
 using NexusMods.Networking.NexusWebApi.V1Interop;
 using NexusMods.Sdk;
 using NexusMods.Sdk.NexusModsApi;
+using NexusMods.Sdk.Settings;
 
 namespace NexusMods.Networking.NexusWebApi;
 
@@ -80,6 +81,7 @@ public static class Services
             s.GetRequiredService<ILogger<OAuthTokenStore>>(),
             s.GetRequiredService<ICredentialStore>()));
         collection.AddHostedService<LegacyCredentialCleanup>();
+        collection.AddSettings<NxmLinkSettings>();
         collection.AddTransient<NexusAuthenticationHandler>();
         collection.AddSingleton<OAuth>(s => new OAuth(
             s.GetRequiredService<NexusMods.Sdk.Jobs.IJobMonitor>(),
