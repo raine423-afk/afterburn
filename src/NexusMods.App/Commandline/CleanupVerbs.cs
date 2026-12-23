@@ -90,6 +90,10 @@ internal static class CleanupVerbs
                 fileSystem.FromUnsanitizedFullPath(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AfterburnData")),
             }.Concat(dataModelSettings.ArchiveLocations.Select(path => path.ToPath(fileSystem)));
 
+            // Afterburn: sign-ins kept in the system's credential store (the Linux keyring isn't a folder).
+            NexusMods.Networking.NexusWebApi.Auth.CredentialStore.Default.TryDelete(NexusMods.Networking.NexusWebApi.Auth.OAuthTokenStore.CredentialName, out _);
+            NexusMods.Networking.NexusWebApi.Auth.CredentialStore.Default.TryDelete(NexusMods.Networking.NexusWebApi.Auth.ApiKeyStore.CredentialName, out _);
+
             // Afterburn: these folders can be changed in Settings. Never delete a drive, the user's home or any of
             // its standard folders (Documents, Downloads, AppData…), only folders that are plainly Afterburn's own.
             var allDirectories = appDirectories.ToArray();

@@ -35,30 +35,26 @@ public sealed class LoginManager : IDisposable, ILoginManager
     /// <inheritdoc/>
     public UserInfo? UserInfo => _cachedUserInfo.Get();
 
-    private readonly IDisposable _observeDatomDisposable;
+    private readonly IDisposable _sessionSubscription;
+    private readonly OAuthTokenStore _tokens;
+    private readonly TimeProvider _time;
 
     // Timing Constants
-    
-    /// <summary>
-    /// How long UserInfo is cached before requiring refresh (in minutes).
-    /// </summary>
-    private const int CacheExpiryMinutes = 60;
 
     /// <summary>
-    /// How often to proactively refresh UserInfo to prevent cache expiry (in minutes).
-    /// Must be less than CacheExpiryMinutes to prevent cache expiration.
+    /// Afterburn: how long account details (name, premium status) are reused before they are fetched again, and only
+    /// when something asks for them. There is no timer and no refresh on window focus: account details are fetched
+    /// when you sign in, when Afterburn starts, and at most twice a day after that.
     /// </summary>
-    private const int PeriodicRefreshIntervalMinutes = 59;
+    private const int CacheExpiryHours = 12;
 
-    /// <summary>
-    /// Maximum number of retry attempts when refreshing UserInfo fails.
-    /// </summary>
-    private const int MaxRefreshRetries = 3;
+    /// <summary>How long signing out waits for Nexus Mods to confirm it.</summary>
+    private static readonly TimeSpan RevokeTimeout = TimeSpan.FromSeconds(15);
 
-    /// <summary>
-    /// Initial delay between retry attempts when refreshing UserInfo fails (in seconds).
-    /// </summary>
-    private const int InitialRetryDelaySeconds = 3;
+    // Afterburn: the login attempt in progress. A newer attempt, Cancel or signing out cancels it, and a cancelled,
+    // expired or replaced attempt can never store a sign-in.
+    private readonly object _attemptGate = new();
+    private CancellationTokenSource? _attempt;
 
     /// <summary>
     /// Constructor.
@@ -68,49 +64,53 @@ public sealed class LoginManager : IDisposable, ILoginManager
         NexusApiClient nexusApiClient,
         IAuthenticatingMessageFactory msgFactory,
         OAuth oauth,
+        OAuthTokenStore tokens,
+        TimeProvider time,
         ILogger<LoginManager> logger)
     {
         _oauth = oauth;
         _conn = conn;
         _msgFactory = msgFactory;
         _nexusApiClient = nexusApiClient;
+        _tokens = tokens;
+        _time = time;
         _logger = logger;
 
-        _observeDatomDisposable = _conn
-            .ObserveDatoms(JWTToken.PrimaryAttribute)
-            .IsNotEmpty()
-            .ToObservable()
-            .DistinctUntilChanged()
-            .SubscribeAwait(async (hasValue, cancellationToken) =>
-            {
-                if (!hasValue)
-                {
-                    // Afterburn: when logged in with a personal API key there is no OAuth token, so don't log out.
-                    if (_msgFactory is ApiKeyMessageFactory) return;
-                    _cachedUserInfo.Evict();
-                    _userInfo.OnNext(value: null);
-                }
-                else
-                {
-                    var userInfo = await Verify(cancellationToken);
-                    _cachedUserInfo.Store(userInfo);
-                    _userInfo.OnNext(userInfo);
-                }
-            }, awaitOperation: AwaitOperation.Sequential, configureAwait: false);
-
-        // Afterburn: a personal API key (NEXUS_API_KEY) has no OAuth token to watch, so verify it once at startup.
         if (_msgFactory is ApiKeyMessageFactory)
         {
+            // Afterburn: a personal API key has no OAuth session to watch, so verify it once at startup.
+            _sessionSubscription = Disposable.Empty;
             _ = Task.Run(VerifyApiKeyUntilItWorks);
         }
+        else
+        {
+            // Afterburn: account details follow the OAuth session. A token refresh keeps the same session, so it
+            // doesn't fetch the account again; a new sign-in or a sign-out does.
+            _sessionSubscription = _tokens.Changes
+                .Select(session => session?.SessionId)
+                .DistinctUntilChanged()
+                .SubscribeAwait(async (sessionId, cancellationToken) =>
+                {
+                    _cachedUserInfo.Evict();
+                    if (sessionId is null)
+                    {
+                        _userInfo.OnNext(value: null);
+                        return;
+                    }
 
-        // Set up periodic refresh to prevent cache expiry
-        _periodicRefreshDisposable = Observable
-            .Timer(TimeSpan.FromMinutes(PeriodicRefreshIntervalMinutes), TimeSpan.FromMinutes(PeriodicRefreshIntervalMinutes))
-            .SubscribeAwait(async (_, cancellationToken) =>
-            {
-                await TryRefreshUserInfoSafely(cancellationToken, "periodic update");
-            }, configureAwait: false);
+                    try
+                    {
+                        var userInfo = await Verify(cancellationToken);
+                        // Signed out (or in again) while that was running: don't show the old account.
+                        if (_tokens.Current?.SessionId != sessionId) return;
+                        _userInfo.OnNext(userInfo);
+                    }
+                    catch (Exception e)
+                    {
+                        _logger.LogWarning("Couldn't fetch the Nexus Mods account details yet ({Reason})", e.GetType().Name);
+                    }
+                }, awaitOperation: AwaitOperation.Switch, configureAwait: false);
+        }
     }
 
     /// <summary>
@@ -154,9 +154,8 @@ public sealed class LoginManager : IDisposable, ILoginManager
         }
     }
 
-    private CachedObject<UserInfo> _cachedUserInfo = new(TimeSpan.FromMinutes(CacheExpiryMinutes));
+    private readonly CachedObject<UserInfo> _cachedUserInfo = new(TimeSpan.FromHours(CacheExpiryHours));
     private readonly SemaphoreSlim _verifySemaphore = new(initialCount: 1, maxCount: 1);
-    private readonly IDisposable _periodicRefreshDisposable;
     private readonly IConnection _conn;
 
     private async ValueTask<UserInfo?> Verify(CancellationToken cancellationToken)
@@ -176,63 +175,6 @@ public sealed class LoginManager : IDisposable, ILoginManager
 
         if (userInfo is not null) await AddUserToDb(userInfo);
         return userInfo;
-    }
-
-    private async Task RefreshUserInfoWithRetry(CancellationToken cancellationToken)
-    {
-        const int maxRetries = MaxRefreshRetries;
-        var delay = TimeSpan.FromSeconds(InitialRetryDelaySeconds);
-        
-        for (var attempt = 0; attempt < maxRetries; attempt++)
-        {
-            try
-            {
-                // Force cache eviction to trigger a fresh API call
-                _cachedUserInfo.Evict();
-                var userInfo = await Verify(cancellationToken);
-
-                if (userInfo is null) 
-                    continue;
-
-                _cachedUserInfo.Store(userInfo);
-                _userInfo.OnNext(userInfo);
-                return; // Success, exit retry loop
-            }
-            catch (TaskCanceledException)
-            {
-                // Cancellation requested, exit gracefully
-                return;
-            }
-            catch (Exception ex) when (attempt < maxRetries - 1)
-            {
-                _logger.LogWarning(ex, "Error refreshing user info, attempt {Attempt}/{MaxAttempts}", 
-                    attempt + 1, maxRetries);
-                
-                // Exponential backoff for all retryable exceptions
-                // Base delay: 3s, multiplied by 2^attempt
-                // Attempt 0: 3s, Attempt 1: 6s, Attempt 2: 12s
-                // Total delay if all retries fail: 21 seconds
-                var exponentialDelay = TimeSpan.FromMilliseconds(
-                    delay.TotalMilliseconds * Math.Pow(2, attempt));
-                await Task.Delay(exponentialDelay, cancellationToken);
-            }
-        }
-        
-        _logger.LogWarning("Failed to refresh user info after {MaxAttempts} attempts", maxRetries);
-    }
-
-    private async Task TryRefreshUserInfoSafely(CancellationToken cancellationToken, string context)
-    {
-        try
-        {
-            // Only refresh if we have a cached value (user is logged in)
-            if (_cachedUserInfo.Get() is not null)
-                await RefreshUserInfoWithRetry(cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to refresh user info during {Context}", context);
-        }
     }
 
     private async ValueTask AddUserToDb(UserInfo userInfo)
@@ -271,20 +213,10 @@ public sealed class LoginManager : IDisposable, ILoginManager
     }
 
     /// <summary>
-    /// Enables automatic refresh of user info based on an observable boolean trigger.
+    /// Afterburn: account details are no longer refreshed when the window gains focus (it sent a request every time
+    /// you switched back to Afterburn). Kept so callers still build; it does nothing.
     /// </summary>
-    /// <param name="triggerObservable">Observable that triggers refresh when true</param>
-    /// <returns>IDisposable to stop the refresh subscription</returns>
-    public IDisposable RefreshOnObservable(Observable<bool> triggerObservable)
-    {
-        return triggerObservable
-            .DistinctUntilChanged()
-            .Where(isActive => isActive)
-            .SubscribeAwait(async (_, cancellationToken) =>
-            {
-                await TryRefreshUserInfoSafely(cancellationToken, "window focus");
-            }, configureAwait: false);
-    }
+    public IDisposable RefreshOnObservable(Observable<bool> triggerObservable) => Disposable.Empty;
 
     /// <summary>
     /// Show a browser and log into Nexus Mods
@@ -292,38 +224,85 @@ public sealed class LoginManager : IDisposable, ILoginManager
     /// <param name="token"></param>
     public async Task LoginAsync(CancellationToken token = default)
     {
-        JwtTokenReply? jwtToken;
+        if (_msgFactory is ApiKeyMessageFactory)
+        {
+            _logger.LogWarning("This copy of Afterburn signs in with a personal API key; Nexus Mods sign-in isn't used");
+            return;
+        }
+
+        // A new attempt replaces any attempt still waiting.
+        CancellationTokenSource attempt;
+        lock (_attemptGate)
+        {
+            _attempt?.Cancel();
+            _attempt = attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
+        }
+
         try
         {
-            jwtToken = await _oauth.AuthorizeRequest(token);
-        }
-        catch (TaskCanceledException e)
-        {
-            _logger.LogError(e, "Unable to login: task was canceled");
-            return;
-        }
-        catch (Exception e)
-        {
-            _logger.LogError(e, "Exception while logging in");
-            return;
-        }
-        
-        if (jwtToken is null)
-        {
-            _logger.LogError("Invalid new token in Login Manager");
-            return;
-        }
-        
-        using var tx = _conn.BeginTransaction();
+            JwtTokenReply? jwtToken;
+            try
+            {
+                jwtToken = await _oauth.AuthorizeRequest(attempt.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation("Signing in to Nexus Mods was cancelled");
+                return;
+            }
+            catch (Exception e)
+            {
+                _logger.LogError("Signing in to Nexus Mods failed ({Reason})", e.GetType().Name);
+                return;
+            }
 
-        var newTokenEntity = JWTToken.Create(_conn.Db, tx, jwtToken);
-        if (!newTokenEntity.HasValue)
-        {
-            _logger.LogError("Invalid new token data");
-            return;
-        }
+            if (jwtToken is null)
+            {
+                _logger.LogWarning("Signing in to Nexus Mods didn't finish (cancelled, timed out after 3 minutes, or refused)");
+                return;
+            }
 
-        await tx.Commit();
+            lock (_attemptGate)
+            {
+                // Cancelled, signed out or replaced while the token was being fetched: this attempt doesn't count.
+                if (attempt.IsCancellationRequested || !ReferenceEquals(_attempt, attempt))
+                {
+                    _logger.LogInformation("Ignored a Nexus Mods sign-in that finished after it was cancelled or replaced");
+                    _ = RevokeAsync(jwtToken.RefreshToken, jwtToken.AccessToken);
+                    return;
+                }
+
+                var session = OAuthSession.FromReply(jwtToken, Guid.NewGuid(), _oauth.Client.ClientId, _time);
+                if (session is null)
+                {
+                    _logger.LogError("Nexus Mods sent an incomplete sign-in; not signed in");
+                    return;
+                }
+
+                if (!_tokens.TryStart(session, out var error))
+                    _logger.LogWarning("Signed in to Nexus Mods for this session only: the sign-in couldn't be saved securely ({Error})", error);
+            }
+        }
+        finally
+        {
+            lock (_attemptGate)
+            {
+                if (ReferenceEquals(_attempt, attempt)) _attempt = null;
+            }
+            attempt.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Afterburn: stops a login that is waiting for the browser, if there is one.
+    /// </summary>
+    public void CancelLogin()
+    {
+        lock (_attemptGate)
+        {
+            _attempt?.Cancel();
+            _attempt = null;
+        }
     }
 
     /// <summary>
@@ -331,22 +310,33 @@ public sealed class LoginManager : IDisposable, ILoginManager
     /// </summary>
     public async Task Logout()
     {
+        CancelLogin();
         _cachedUserInfo.Evict();
 
-        // Afterburn: without its own client ID, any stored OAuth login belongs to the official app (shared app data).
-        // Don't delete it, or logging out of Afterburn would also log the official app out.
-        if (string.IsNullOrEmpty(NexusMods.Sdk.AfterburnBrand.NexusOAuthClientId)) return;
+        if (_msgFactory is ApiKeyMessageFactory)
+        {
+            // Afterburn: personal-key mode: delete the saved key so no further request carries it.
+            if (!ApiKeyStore.Delete(out var error))
+                _logger.LogWarning("Signed out, but the saved API key couldn't be fully removed: {Error}", error);
+            _userInfo.OnNext(value: null);
+            return;
+        }
 
-        var tokenEntities = JWTToken.All(_conn.Db).Select(e => e.Id).ToArray();
+        // Afterburn: forget the sign-in first, so nothing else can use it, then tell Nexus Mods to end it.
+        var session = _tokens.Clear();
+        _userInfo.OnNext(value: null);
+        if (session is not null) await RevokeAsync(session.RefreshToken, session.AccessToken);
+    }
 
-        // Retract the entities first, so the UI updates, then excise them
-        using var tx = _conn.BeginTransaction();
-        foreach (var entity in tokenEntities)
-            tx.Delete(entity, false);
-        await tx.Commit();
-
-
-        await _conn.Excise(tokenEntities);
+    private async Task RevokeAsync(string? refreshToken, string? accessToken)
+    {
+        using var timeout = new CancellationTokenSource(RevokeTimeout);
+        var revoked = true;
+        // Revoking the refresh token ends the whole grant; the access token is revoked too in case it is separate.
+        if (!string.IsNullOrEmpty(refreshToken)) revoked &= await _oauth.RevokeAsync(refreshToken, "refresh_token", timeout.Token);
+        if (!string.IsNullOrEmpty(accessToken)) revoked &= await _oauth.RevokeAsync(accessToken, "access_token", timeout.Token);
+        if (revoked) _logger.LogInformation("Signed out of Nexus Mods");
+        else _logger.LogWarning("Signed out of Nexus Mods on this PC; Nexus Mods couldn't be told right now, so you can also remove Afterburn's access on your Nexus Mods account page");
     }
 
     /// <inheritdoc />
@@ -365,8 +355,8 @@ public sealed class LoginManager : IDisposable, ILoginManager
     /// <inheritdoc/>
     public void Dispose()
     {
+        CancelLogin();
         _verifySemaphore.Dispose();
-        _observeDatomDisposable.Dispose();
-        _periodicRefreshDisposable.Dispose();
+        _sessionSubscription.Dispose();
     }
 }

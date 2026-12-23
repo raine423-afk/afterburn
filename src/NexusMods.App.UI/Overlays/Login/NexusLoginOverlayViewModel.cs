@@ -7,7 +7,7 @@ namespace NexusMods.App.UI.Overlays.Login;
 
 public class NexusLoginOverlayViewModel : AOverlayViewModel<INexusLoginOverlayViewModel>, INexusLoginOverlayViewModel
 {
-    public NexusLoginOverlayViewModel(IJob job)
+    public NexusLoginOverlayViewModel(IJob job, IJobMonitor jobMonitor, ILoginManager loginManager)
     {
         if (job.Definition is IOAuthJob oAuthJob)
         {
@@ -18,7 +18,10 @@ public class NexusLoginOverlayViewModel : AOverlayViewModel<INexusLoginOverlayVi
 
         Cancel = new ReactiveCommand(execute: _ =>
         {
-            // TODO: cancel job
+            // Afterburn: actually stop the sign-in. The job stops waiting for the browser (and any token exchange in
+            // progress), and the login manager discards anything that still arrives for this attempt.
+            jobMonitor.Cancel(job.Id);
+            loginManager.CancelLogin();
             Close();
         });
     }

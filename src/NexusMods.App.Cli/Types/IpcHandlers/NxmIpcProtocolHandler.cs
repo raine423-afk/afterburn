@@ -88,7 +88,7 @@ public class NxmIpcProtocolHandler : IIpcProtocolHandler
                 await HandleCollectionUrl(collectionUrl, cancel);
                 break;
             default:
-                _logger.LogWarning("Unknown NXM URL type: {Url}", parsed);
+                _logger.LogWarning("Unknown NXM URL type: {Url}", StripQuery(parsed.ToString() ?? string.Empty));
                 break;
         }
     }

@@ -31,7 +31,7 @@ Afterburn's registration with Nexus Mods is still pending, so the normal **Log i
 4. **Close Afterburn completely** (check the tray icon too) and open it again. You're now logged in; there is nothing else to enter.
 5. **Add Cyberpunk 2077 and install a collection.** See the next section.
 
-**Once Nexus Mods approves Afterburn**, you won't need a key: the button becomes a normal **Log in** button, your browser opens on nexusmods.com, you approve Afterburn there, and you're returned to the app. You can revoke Afterburn's access at any time on your Nexus Mods API page.
+**Once Nexus Mods approves Afterburn**, you won't need a key: the button becomes a normal **Log in** button, your browser opens on nexusmods.com, you approve Afterburn there, and you're returned to the app. That sign-in is kept in your system's credential store (Windows' encrypted storage for your user, or your Linux desktop's keyring), never in Afterburn's database, and **Log out** ends it with Nexus Mods too. You can also revoke Afterburn's access at any time on your Nexus Mods API page. Builds with Nexus Mods sign-in don't ask for a personal API key.
 
 Good to know:
 
